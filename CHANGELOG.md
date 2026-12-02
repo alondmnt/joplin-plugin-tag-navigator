@@ -1,3 +1,19 @@
+# [v2.13.0](https://github.com/alondmnt/joplin-plugin-tag-navigator/releases/tag/v2.13.0)
+*Released on 2026-12-02*
+
+- added: advanced setting `Tag conversion exclusion regex`, excluding matching tags from conversion and tracking in both directions (#59)
+- added: advanced setting `Expand tags during conversion`, enabled by default, controlling inferred parents and bare value keys during inline → Joplin conversion (#59)
+    - turn it off to convert `#project/client` only to `project/client`
+- fixed: `Created` / `Modified` sorting now matches the dates shown in Joplin (#60)
+- fixed: cursor position after `Replace date tags in current lines` (#61)
+- fixed: Joplin → inline conversion preserves recognised prefixes and avoids duplicate tags (#62)
+- fixed: conversion tracking no longer damages longer tag names or loses still-assigned parent tags (#62)
+- fixed: tag-list detection with custom prefixes, including a `List prefix` without trailing whitespace (#62)
+
+**Full Changelog**: https://github.com/alondmnt/joplin-plugin-tag-navigator/compare/v2.12.2...v2.13.0
+
+---
+
 # [v2.12.2](https://github.com/alondmnt/joplin-plugin-tag-navigator/releases/tag/v2.12.2)
 *Released on 2026-10-03T14:16:09Z*
 
