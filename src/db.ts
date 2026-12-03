@@ -38,7 +38,7 @@ class Note {
   id: string;
   title: string;
   updatedTime: number | null;
-  tags: { [tag: string]: Set<number> };
+  private tagLines = new Map<string, { shared?: Set<number>, own?: Set<number> }>();
   noteLinksById: { [noteId: string]: Set<number> };
   noteLinksByTitle: { [title: string]: Set<number> };
   savedQuery: boolean;
@@ -54,7 +54,6 @@ class Note {
     this.id = id;
     this.title = title;
     this.updatedTime = updatedTime;
-    this.tags = Object.create(null);
     this.noteLinksById = Object.create(null);
     this.noteLinksByTitle = Object.create(null);
     this.savedQuery = false;
@@ -68,10 +67,35 @@ class Note {
    * @param lineNumber - The line number where the tag appears
    */
   addTag(tag: string, lineNumber: number): void {
-    if (!this.tags[tag]) {
-      this.tags[tag] = new Set();
+    let entry = this.tagLines.get(tag);
+    if (!entry) {
+      entry = {};
+      this.tagLines.set(tag, entry);
     }
-    this.tags[tag].add(lineNumber);
+    if (entry.shared?.has(lineNumber)) return;
+    if (!entry.own) entry.own = new Set();
+    entry.own.add(lineNumber);
+  }
+
+  /** All positions for these tags are covered by the same set. Treat it as immutable. */
+  setSharedTagLines(tags: Iterable<string>, lines: Set<number>): void {
+    for (const tag of tags) this.tagLines.set(tag, { shared: lines });
+  }
+
+  /** Return an independent result set so callers cannot mutate another tag's positions. */
+  linesForTag(tag: string): Set<number> | undefined {
+    const entry = this.tagLines.get(tag);
+    if (!entry) return undefined;
+    const lines = new Set(entry.shared);
+    entry.own?.forEach(line => lines.add(line));
+    return lines;
+  }
+
+  /** Counts are additive because own positions exclude shared positions. */
+  *tagCounts(): IterableIterator<[string, number]> {
+    for (const [tag, entry] of this.tagLines) {
+      yield [tag, (entry.shared?.size || 0) + (entry.own?.size || 0)];
+    }
   }
 
   setUpdatedTime(time: number) {
@@ -104,14 +128,6 @@ class Note {
     this.noteLinksByTitle[title].add(lineNumber);
   }
 
-  addTagLines(tag: string, lines: Set<number>) {
-    // batch function
-    if (!this.tags[tag]) {
-      this.tags[tag] = new Set();
-    }
-    lines.forEach(line => this.tags[tag].add(line));
-  }
-
   addLinkIdLines(noteId: string, lines: Set<number>) {
     // batch function
     if (!this.noteLinksById[noteId]) {
@@ -128,30 +144,23 @@ class Note {
     lines.forEach(line => this.noteLinksByTitle[title].add(line));
   }
 
+  /** Collect every indexed line, visiting each shared set only once. */
   getNoteLines(): Set<number> {
-    let allPos: Set<number> = new Set();
-    for (const tag in this.tags) {
-      allPos = unionSets(allPos, this.tags[tag]);
+    const sets = new Set([...Object.values(this.noteLinksById), ...Object.values(this.noteLinksByTitle)]);
+    for (const { shared, own } of this.tagLines.values()) {
+      if (shared) sets.add(shared);
+      if (own) sets.add(own);
     }
-    for (const noteId in this.noteLinksById) {
-      allPos = unionSets(allPos, this.noteLinksById[noteId]);
-    }
-    for (const title in this.noteLinksByTitle) {
-      allPos = unionSets(allPos, this.noteLinksByTitle[title]);
-    }
-    return allPos;
+    const lines = new Set<number>();
+    for (const positions of sets) positions.forEach(line => lines.add(line));
+    return lines;
   }
 
+  /** Return tags at a line, or every tag when the caller omits the line. */
   getTagsAtLine(line: number): Set<string> {
-    // Return all tags that contain this line
-    // If line is null/undefined, return all tags
     const result = new Set<string>();
-    for (const tag in this.tags) {
-      if (line != null && this.tags[tag].has(line)) {
-        result.add(tag);
-      } else if (line == null) {
-        result.add(tag);
-      }
+    for (const [tag, { shared, own }] of this.tagLines) {
+      if (line == null || shared?.has(line) || own?.has(line)) result.add(tag);
     }
     return result;
   }
@@ -183,8 +192,8 @@ export class NoteDatabase {
     // Add or update the note in the database
     this.notes[note.id] = note;
     // Update tags count
-    for (const tag in note.tags) {
-      this.tags[tag] = (this.tags[tag] || 0) + note.tags[tag].size;
+    for (const [tag, count] of note.tagCounts()) {
+      this.tags[tag] = (this.tags[tag] || 0) + count;
     }
   }
 
@@ -195,8 +204,8 @@ export class NoteDatabase {
       return
     }
     // Update tags count
-    for (const tag in this.notes[id].tags) {
-      this.tags[tag] = this.tags[tag] - this.notes[id].tags[tag].size;
+    for (const [tag, count] of this.notes[id].tagCounts()) {
+      this.tags[tag] = this.tags[tag] - count;
       if (this.tags[tag] === 0) {
         delete this.tags[tag];
       }
@@ -333,7 +342,7 @@ export class NoteDatabase {
       let resPos: Set<number> = new Set();
       switch (by) {
         case 'tag':
-          resPos = this.notes[noteId].tags[query.toLowerCase()];  // Tags are case-insensitive
+          resPos = this.notes[noteId].linesForTag(query.toLowerCase());  // Tags are case-insensitive
           break;
         case 'noteLinkId':
           resPos = this.notes[noteId].noteLinksById[query];
@@ -514,10 +523,8 @@ export async function processNote(
 
     // Process front matter tags
     const frontMatterTags = parseTagsFromFrontMatter(note.body, tagSettings);
-    for (const tag of frontMatterTags) {
-      for (const line of tag.lines) {
-        noteRecord.addTag(tag.tag, line);
-      }
+    if (frontMatterTags.length) {
+      noteRecord.setSharedTagLines(frontMatterTags.map(tag => tag.tag), new Set(frontMatterTags[0].lines));
     }
 
     // Process standard inline tags
@@ -534,18 +541,9 @@ export async function processNote(
         ...noteRecord.getTagsAtLine(0),
         ...noteRecord.getTagsAtLine(1)
       ]);
-      // Get all lines in the note
-      const allLines = noteRecord.getNoteLines();
-      // Add all tags from line 0 to all lines in the note
-      for (const tag of topNoteTags) {
-        if (tag.endsWith('frontmatter')) {
-          continue;
-        }
-        noteRecord.addTagLines(tag, allLines);
-      }
-      
-      // Clear the Set
-      topNoteTags.clear();
+      // All explicit positions of each inheriting tag are already in this union.
+      const inherited = [...topNoteTags].filter(tag => !tag.endsWith('frontmatter'));
+      noteRecord.setSharedTagLines(inherited, noteRecord.getNoteLines());
     }
 
     // Process links
