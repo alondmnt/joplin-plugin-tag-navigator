@@ -1,6 +1,7 @@
 import api from './__mocks__/api';
-import { removeResults, withGeneratedBlock } from '../src/noteView';
-import { resultsStart, resultsEnd } from '../src/settings';
+import { NoteDatabase, processNote } from '../src/db';
+import { displayResultsInNote, removeResults, withGeneratedBlock } from '../src/noteView';
+import { getNoteViewSettings, getResultSettings, getTagSettings, queryStart, queryEnd, resultsStart, resultsEnd } from '../src/settings';
 
 const old = resultsStart + 'old' + resultsEnd;
 const body = 'before\n\n' + old + '\nafter';
@@ -23,4 +24,36 @@ test('a switched editor receives no update', async () => {
   await removeResults({ id: 'view', body });
   expect(api.data.put).toHaveBeenCalledWith(['notes', 'view'], null, { body: 'before\n\n\nafter' });
   expect(api.commands.execute).not.toHaveBeenCalled();
+});
+
+test('a view can refresh twice and be removed when a result quotes its markers', async () => {
+  api.settings.values.mockResolvedValue({ 'itags.todayTag': '', 'itags.monthTag': '', 'itags.weekTag': '' });
+  const query = { query: [[{ tag: '#work', negated: false }]], filter: '', displayInNote: 'list' };
+  const original = queryStart + JSON.stringify(query) + queryEnd + '\nMy conclusion';
+  const view = { id: 'view', body: original, parent_id: 'folder', share_id: '', is_shared: 0 };
+  const source = {
+    id: 'source', title: 'Guide to ' + resultsStart + ' and ' + resultsEnd, body: 'First draft #work',
+    parent_id: 'folder', updated_time: 1, markup_language: 1, is_conflict: 0,
+  };
+  api.data.get.mockImplementation(async ([kind, id]) => {
+    if (kind === 'folders') return { title: 'Folder', parent_id: '', share_id: '' };
+    return id === view.id ? { ...view } : { ...source };
+  });
+  api.data.put.mockImplementation(async (_path, _query, changes) => { view.body = changes.body; });
+  const db = new NoteDatabase();
+  const tags = await getTagSettings();
+  const settings = await getNoteViewSettings();
+  const results = await getResultSettings();
+
+  for (const text of ['First draft #work', 'Second draft #work']) {
+    source.body = text;
+    await processNote(db, { ...source }, tags);
+    await displayResultsInNote(db, { ...view }, tags, settings, results);
+    expect(view.body).toContain(text);
+    expect(view.body).toContain('Guide to &lt;!-- itags-results-start --> and &lt;!-- itags-results-end -->');
+    expect(view.body.split(resultsStart)).toHaveLength(2);
+    expect(view.body.split(resultsEnd)).toHaveLength(2);
+  }
+  await removeResults({ ...view });
+  expect(view.body).toBe(original);
 });

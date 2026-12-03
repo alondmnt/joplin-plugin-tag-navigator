@@ -13,6 +13,7 @@ export const viewList = ['list', 'table', 'kanban'];
 
 const REGEX = {
   query: REGEX_SEARCH.findQuery,
+  resultMarker: new RegExp(`${escapeRegex(resultsStart)}|${escapeRegex(resultsEnd)}`, 'g'),
   quotedText: /"([^"]+)"/g,
   heading: /^(#{1,6})\s+(.*)$/gm,
 };
@@ -137,7 +138,7 @@ async function renderNoteView(
     return null;
   }
 
-  let resultsString = resultsStart;
+  let resultsString = '';
   let tableColumns: string[] = [];
   let tableString = '';
   let tableDefaultValues: { [key: string]: string } = {};
@@ -184,9 +185,9 @@ async function renderNoteView(
 
     resultsString += await buildKanban(sortedKanbanResults, tagSettings, viewSettings);
   }
-  resultsString += resultsEnd;
-
-  const updated = await writeGeneratedBlock(note, resultsString, noteViewLocation, share);
+  // A source title or paragraph can quote the same markers used to find this block on the next refresh.
+  const content = resultsString.replace(REGEX.resultMarker, marker => '&lt;' + marker.slice(1));
+  const updated = await writeGeneratedBlock(note, resultsStart + content + resultsEnd, noteViewLocation, share);
   return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
 
