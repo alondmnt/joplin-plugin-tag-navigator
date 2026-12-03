@@ -3,7 +3,7 @@ import { ContentScriptType, MenuItemLocation, ToolbarButtonLocation } from 'api/
 import * as debounce from 'lodash.debounce';
 import { getConversionSettings, getNoteViewSettings, getTagSettings, registerSettings, getResultSettings, excludeNotebook, includeNotebook, DEFAULT_QUERY_MODE, invalidateSettingsCache } from './settings';
 import { convertAllNotesToInlineTags, convertAllNotesToJoplinTags, convertNoteToInlineTags, convertNoteToJoplinTags } from './converter';
-import { getNavTagLines, TagCount, TagLine, updateNavPanel } from './navPanel';
+import { getNavTagLines, TagCount, TagLine, updateNavPanel, setNavPanelScope } from './navPanel';
 import { DatabaseManager, processAllNotes, processNote } from './db';
 import { createTableEntryNote, displayInAllNotes, displayResultsInNote, removeResults, viewList, TagSeparatorType } from './noteView';
 import { runSearch, GroupedResult } from './search';
@@ -1024,8 +1024,8 @@ joplin.plugins.register({
           // Update the panel
           await updateNavPanel(navPanel, tagLines, tagCount);
         }
-        if (message.name === 'updateSetting') {
-          await joplin.settings.setValue(message.field, message.value);
+        if (message.name === 'setNavPanelScope') {
+          await setNavPanelScope(message.value);
         }
         if (message.name === 'searchTag') {
           // Reset to global settings for new searches (don't preserve existing options)

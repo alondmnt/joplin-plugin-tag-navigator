@@ -24,6 +24,13 @@ export interface TagLine {
   index: number;
 }
 
+/** Persist the tab selected by the navigation panel. */
+export async function setNavPanelScope(value: unknown): Promise<void> {
+  if (value === 'global' || value === 'note') {
+    await joplin.settings.setValue('itags.navPanelScope', value);
+  }
+}
+
 export async function getNavTagLines(body: string): Promise<[TagLine[], TagCount]> {
   // A narrowed copy, never the shared settings: this panel lists the tags a
   // note carries itself, while everything else, the indexer included, wants
