@@ -5,7 +5,7 @@ import * as markdownItTaskLists from 'markdown-it-task-lists';
 import * as prism from './prism.js';
 import { TagSettings, getTagSettings, queryEnd, queryStart, getResultSettings, getStandardGroupingKeys, DEFAULT_QUERY_MODE } from './settings';
 import {
-  CHECKBOX_STATES, checkboxClasses, checkboxLineRegex, defaultTagCss, escapeRegex, tagClasses,
+  CHECKBOX_STATES, checkboxClasses, checkboxLineRegex, defaultTagCss, escapeHtml, escapeRegex, tagClasses,
 } from './utils';
 import { GroupedResult, Query, QueryRecord, runSearch, sortResults } from './search';
 import { noteIdRegex } from './parser';
@@ -1546,16 +1546,6 @@ async function showCustomSortDialog(
     // Ensure we have valid strings for the dialog with proper fallbacks
     const validSortBy = currentSortBy || 'modified';
     const validSortOrder = currentSortOrder || 'desc';
-
-    // Basic HTML escaping function
-    const escapeHtml = (text: string) => {
-      return text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    };
 
     await joplin.views.dialogs.setHtml(sortDialogHandle, `
       <h2>Custom Sort</h2>

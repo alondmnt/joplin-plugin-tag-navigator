@@ -20,6 +20,8 @@ const joplin = {
       visible: jest.fn(),
       onMessage: jest.fn(),
       postMessage: jest.fn(),
+      setHtml: jest.fn(),
+      addScript: jest.fn(),
     },
     dialogs: {
       showMessageBox: jest.fn(),
