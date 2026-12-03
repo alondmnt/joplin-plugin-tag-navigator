@@ -54,9 +54,9 @@ class Note {
     this.id = id;
     this.title = title;
     this.updatedTime = updatedTime;
-    this.tags = {};
-    this.noteLinksById = {};
-    this.noteLinksByTitle = {};
+    this.tags = Object.create(null);
+    this.noteLinksById = Object.create(null);
+    this.noteLinksByTitle = Object.create(null);
     this.savedQuery = false;
     this.displayResults = 'false';
     this.exists = true;
@@ -166,8 +166,8 @@ export class NoteDatabase {
   tags: { [tag: string]: number }  // Used to filter tags
 
   constructor() {
-    this.notes = {};
-    this.tags = {};
+    this.notes = Object.create(null);
+    this.tags = Object.create(null);
   }
 
   getNoteUpdatedTime(id: string): number | null {
@@ -248,8 +248,8 @@ export class NoteDatabase {
 
   // Clear all data
   clearData() {
-    this.notes = {};
-    this.tags = {};
+    this.notes = Object.create(null);
+    this.tags = Object.create(null);
   }
 
   getTags(valueDelim?: string): string[] {
@@ -328,7 +328,7 @@ export class NoteDatabase {
   searchBy(by: 'tag' | 'noteLinkId' | 'noteLinkTitle', query: string, negated: boolean): ResultSet {
     // Return a dictionary of note ids and positions of the given tag
     // If negated is true, all positions without the tag are returned
-    const result: ResultSet = {};
+    const result: ResultSet = Object.create(null);
     for (const noteId in this.notes) {
       let resPos: Set<number> = new Set();
       switch (by) {

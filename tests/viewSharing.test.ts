@@ -6,7 +6,7 @@ import { getTagSettings, getNoteViewSettings, getResultSettings, queryStart, que
 beforeEach(() => {
   jest.resetAllMocks();
   DatabaseManager.clearDatabase();
-  api.settings.values.mockResolvedValue({ 'itags.todayTag': '', 'itags.monthTag': '', 'itags.weekTag': '' });
+  api.settings.values.mockResolvedValue({ 'itags.todayTag': '', 'itags.monthTag': '', 'itags.weekTag': '', 'itags.nestedTags': true });
 });
 
 /** Exercise the real index, saved-query reader, renderer and Data API write boundary together. */
@@ -16,7 +16,7 @@ async function refresh(display: string, share: string, published = 0, move = fal
   const target = { id: 'view', body, share_id: share, parent_id: share || 'personal', is_shared: published };
   const notes = Object.fromEntries(['team', 'other', 'personal'].map(folder => [folder, {
     id: folder, parent_id: folder, share_id: folder === 'personal' ? '' : folder, title: folder + ' title',
-    body: '- [ ] ' + folder + ' text #work', updated_time: 1, markup_language: 1, is_conflict: 0,
+    body: '- [ ] ' + folder + ' text #work #constructor=example', updated_time: 1, markup_language: 1, is_conflict: 0,
   }]));
   api.data.get.mockImplementation(async ([kind, id], options) => {
     if (kind === 'folders') return { title: id, parent_id: '', share_id: id === 'personal' ? '' : id };
@@ -33,6 +33,7 @@ async function refresh(display: string, share: string, published = 0, move = fal
 test.each(['list', 'table', 'kanban'])('a shared %s writes only same-share results', async view => {
   const body = await refresh(view, 'team');
   expect(body).toContain('team title');
+  if (view === 'table') expect(body).toContain('| Example |');
   for (const value of ['other title', 'personal title', ':/personal', ':/other', 'stale result']) {
     expect(body).not.toContain(value);
   }

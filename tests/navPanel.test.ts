@@ -21,3 +21,11 @@ test('the panel can select only its two tabs', async () => {
     ['itags.navPanelScope', 'global'], ['itags.navPanelScope', 'note'],
   ]);
 });
+
+test('ordinary nested tag names can coincide with object properties', async () => {
+  api.views.panels.setHtml.mockClear();
+  api.settings.values.mockResolvedValue({});
+  await updateNavPanel('nav', [], { '#js': 2, '#js/constructor': 1, '#js/constructor/name': 1 });
+  const dom = new JSDOM(api.views.panels.setHtml.mock.calls[0][1]);
+  expect(dom.window.document.querySelector('[data-tag="#js/constructor/name"]')).toBeTruthy();
+});

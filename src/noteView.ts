@@ -390,10 +390,10 @@ async function processResultsForTable(
   { [key: string]: string },
   { [key: string]: TagSeparatorType }
 ]> {
-  const columnCount: { [key: string]: number } = {};
-  const valueCount: { [key: string]: { [key: string]: number } } = {};
-  const separatorCount: { [key: string]: { nested: number, keyvalue: number } } = {};
-  const mostCommonValue: { [key: string]: string } = {};
+  const columnCount: { [key: string]: number } = Object.create(null);
+  const valueCount: { [key: string]: { [key: string]: number } } = Object.create(null);
+  const separatorCount: { [key: string]: { nested: number, keyvalue: number } } = Object.create(null);
+  const mostCommonValue: { [key: string]: string } = Object.create(null);
 
   // Process tags for each result
   let tableResults = await Promise.all(filteredResults.map(async result => {
@@ -420,7 +420,7 @@ async function processResultsForTable(
           parent = info;
         }
         if (!valueCount[parent.tag]) {
-          valueCount[parent.tag] = {};
+          valueCount[parent.tag] = Object.create(null);
         }
         if (!separatorCount[parent.tag]) {
           separatorCount[parent.tag] = { nested: 0, keyvalue: 0 };
@@ -455,7 +455,7 @@ async function processResultsForTable(
   }
 
   // Determine the most common separator for each column
-  const columnSeparator: { [key: string]: TagSeparatorType } = {};
+  const columnSeparator: { [key: string]: TagSeparatorType } = Object.create(null);
   for (const key in separatorCount) {
     columnSeparator[key] = separatorCount[key].nested >= separatorCount[key].keyvalue ? 'nested' : 'keyvalue';
   }
@@ -543,7 +543,7 @@ async function processResultForTable(
         acc[parent.tag] = info.tag;
       }
       return acc;
-    }, {} as {[key: string]: string});
+    }, Object.create(null) as {[key: string]: string});
 
   return [tableResult, tagInfo];
 }

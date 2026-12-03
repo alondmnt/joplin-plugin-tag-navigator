@@ -125,9 +125,9 @@ export async function updateNavPanel(panel: string, tagsLines: TagLine[], tagCou
 }
 
 function buildTagTree(tagCount: TagCount): TagNode {
-  const root: TagNode = { count: 0, children: {} };
+  const root: TagNode = { count: 0, children: Object.create(null) };
 
-  for (const tag in tagCount) {
+  for (const tag of Object.keys(tagCount)) {
     if (tagCount[tag] === 0) continue; // Ignore tags with count 0
 
     const parts = tag.split('/');
@@ -137,7 +137,7 @@ function buildTagTree(tagCount: TagCount): TagNode {
       if (!current.children[part]) {
         current.children[part] = {
           count: 0,
-          children: {}
+          children: Object.create(null)
         };
       }
       if (index === parts.length - 1) {

@@ -771,7 +771,7 @@ function parseFrontMatterContent(contentLines: string[], lineCount: number): Fro
     };
   }
 
-  const result: FrontMatter = {};
+  const result: FrontMatter = Object.create(null);
   let currentKey: string | null = null;
   let currentArray: string[] = [];
 
