@@ -7,6 +7,8 @@ import { NoteDatabase } from './db';
 import { processResultsForKanban, buildKanban, sortKanbanItems } from './kanban';
 import { clearObjectReferences, clearApiResponse } from './memory';
 
+import { destinationShare, ViewScopeError } from './viewSharing';
+
 export const viewList = ['list', 'table', 'kanban'];
 
 const REGEX = {
@@ -20,6 +22,12 @@ const REGEX = {
  */
 interface TableResult extends GroupedResult {
   columns: { [key: string]: string };
+}
+
+interface NoteViewResult {
+  tableColumns: string[];
+  tableDefaultValues: Record<string, string>;
+  tableColumnSeparators: Record<string, TagSeparatorType>;
 }
 
 interface TagViewInfo {
@@ -84,8 +92,26 @@ export async function displayResultsInNote(
   note: { id: string, body: string }, 
   tagSettings: TagSettings,
   viewSettings: NoteViewSettings,
+  resultSettings: ResultSettings,
+  manual = false
+): Promise<NoteViewResult | null> {
+  try {
+    return await renderNoteView(db, note, tagSettings, viewSettings, resultSettings);
+  } catch (error) {
+    if (!(error instanceof ViewScopeError)) throw error;
+    if (manual) await joplin.views.dialogs.showMessageBox(error.message);
+    return null;
+  }
+}
+
+/** Materialise a saved query using the destination's current sharing scope. */
+async function renderNoteView(
+  db: NoteDatabase,
+  note: { id: string, body: string },
+  tagSettings: TagSettings,
+  viewSettings: NoteViewSettings,
   resultSettings: ResultSettings
-): Promise<{ tableColumns: string[], tableDefaultValues: { [key: string]: string }, tableColumnSeparators: { [key: string]: TagSeparatorType } } | null> {
+): Promise<NoteViewResult | null> {
   if (!note.body) { return null; }
   const savedQuery = loadQuery(note);
   if (!savedQuery) { return null; }
@@ -95,7 +121,9 @@ export async function displayResultsInNote(
   const noteViewLocation = viewSettings.noteViewLocation;
 
   // Run search with sorting options
-  const results = await runSearch(db, savedQuery);
+  const metadata = await joplin.data.get(['notes', note.id], { fields: ['parent_id', 'share_id', 'is_shared'] });
+  const share = await destinationShare(metadata);
+  const results = await runSearch(db, savedQuery, share);
 
   // Apply filtering and limit
   const highlight = savedQuery.displayInNote !== 'kanban';
@@ -105,7 +133,7 @@ export async function displayResultsInNote(
   }
 
   if (filteredResults.length === 0) {
-    await removeResults(note);
+    await writeGeneratedBlock(note, '', noteViewLocation, share);
     return null;
   }
 
@@ -158,7 +186,7 @@ export async function displayResultsInNote(
   }
   resultsString += resultsEnd;
 
-  const updated = await writeGeneratedBlock(note, resultsString, noteViewLocation);
+  const updated = await writeGeneratedBlock(note, resultsString, noteViewLocation, share);
   return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
 
@@ -181,11 +209,13 @@ export function withGeneratedBlock(body: string, block: string, location: string
 }
 
 /** Persist results only while the body used for rendering is still current. */
-async function writeGeneratedBlock(note: { id: string, body: string }, block: string, location = 'before'): Promise<boolean> {
+async function writeGeneratedBlock(note: { id: string, body: string }, block: string, location = 'before', expectedShare?: string): Promise<boolean> {
   const body = withGeneratedBlock(note.body, block, location);
   if (body === note.body) return (await joplin.workspace.selectedNote())?.id === note.id;
-  const latest = await joplin.data.get(['notes', note.id], { fields: ['body'] });
+  const fields = expectedShare === undefined ? ['body'] : ['body', 'parent_id', 'share_id', 'is_shared'];
+  const latest = await joplin.data.get(['notes', note.id], { fields });
   if (latest?.body !== note.body) return false;
+  if (expectedShare !== undefined && await destinationShare(latest) !== expectedShare) return false;
   await joplin.data.put(['notes', note.id], null, { body });
 
   const selected = await joplin.workspace.selectedNote();

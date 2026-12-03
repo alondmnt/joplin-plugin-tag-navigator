@@ -510,7 +510,7 @@ joplin.plugins.register({
         const tagSettings = await getTagSettings();
         const viewSettings = await getNoteViewSettings();
         const resultSettings = await getResultSettings();
-        const result = await displayResultsInNote(DatabaseManager.getDatabase(), note, tagSettings, viewSettings, resultSettings);
+        const result = await displayResultsInNote(DatabaseManager.getDatabase(), note, tagSettings, viewSettings, resultSettings, true);
         if (result) {
           currentTableColumns = result.tableColumns;
           currentTableDefaultValues = result.tableDefaultValues;
