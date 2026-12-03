@@ -2,10 +2,11 @@ import api from './__mocks__/api';
 import { DatabaseManager, NoteDatabase, processNote } from '../src/db';
 import { displayInAllNotes, displayResultsInNote } from '../src/noteView';
 import { notebookShare } from '../src/viewSharing';
-import { getTagSettings, getNoteViewSettings, getResultSettings, queryStart, queryEnd, resultsStart, resultsEnd } from '../src/settings';
+import { getTagSettings, getNoteViewSettings, getResultSettings, invalidateSettingsCache, queryStart, queryEnd, resultsStart, resultsEnd } from '../src/settings';
 
 beforeEach(() => {
   jest.resetAllMocks();
+  invalidateSettingsCache();
   DatabaseManager.clearDatabase();
   api.settings.values.mockResolvedValue({ 'itags.todayTag': '', 'itags.monthTag': '', 'itags.weekTag': '', 'itags.nestedTags': true });
 });
@@ -73,4 +74,37 @@ test('unexpected folder lookup errors remain visible', async () => {
   const error = new Error('Database is busy');
   api.data.get.mockRejectedValue(error);
   await expect(notebookShare({ parent_id: 'folder', share_id: '' })).rejects.toBe(error);
+});
+
+test('a missing ancestor during full-path rendering leaves the first view intact and refreshes the next', async () => {
+  api.settings.values.mockResolvedValue({
+    'itags.todayTag': '', 'itags.monthTag': '', 'itags.weekTag': '', 'itags.tableNotebookPath': true,
+  });
+  const db = new NoteDatabase();
+  const tags = await getTagSettings();
+  const views = ['first', 'second'];
+  jest.spyOn(db, 'getResultNotes').mockReturnValue(views);
+  const notes = new Map();
+  for (const id of views) {
+    const query = { query: [[{ tag: '#' + id, negated: false }]], filter: '', displayInNote: 'table' };
+    const body = queryStart + JSON.stringify(query) + queryEnd + resultsStart + 'old results' + resultsEnd;
+    notes.set(id, { id, body, parent_id: 'team', share_id: 'team', is_shared: 0 });
+    const source = {
+      id: id + '-source', title: id + ' source', body: 'Paragraph #' + id, parent_id: id + '-leaf',
+      share_id: 'team', updated_time: 1, markup_language: 1, is_conflict: 0,
+    };
+    notes.set(source.id, source);
+    await processNote(db, { ...source }, tags);
+  }
+  api.data.get.mockImplementation(async ([kind, id], { fields }) => {
+    if (kind === 'notes') return { ...notes.get(id) };
+    // Sharing metadata was available. The ancestor disappears during the later title lookup.
+    if (id === 'first-parent' && fields.includes('title')) throw new Error('Not Found');
+    return { title: id, parent_id: id.endsWith('-leaf') ? id.replace('-leaf', '-parent') : '', share_id: 'team' };
+  });
+
+  await displayInAllNotes(db);
+  expect(api.data.put.mock.calls).toEqual([[
+    ['notes', 'second'], null, { body: expect.stringContaining('/second-parent/second-leaf/') },
+  ]]);
 });

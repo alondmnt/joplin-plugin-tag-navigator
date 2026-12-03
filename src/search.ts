@@ -1,4 +1,4 @@
-import { notebookShare, ViewScopeError } from './viewSharing';
+import { notebookShare, readNotebookAncestor, ViewScopeError } from './viewSharing';
 import joplin from 'api';
 import { getResultSettings, getTagSettings, TagSettings } from './settings';
 import { NoteDatabase, ResultSet, intersectSets, unionSets } from './db';
@@ -442,7 +442,7 @@ async function getTextAndTitleByGroup(
   let notebook = folder.title + '/';
   if (fullPath) {
     while (folder.parent_id) {
-      const parentFolder = await joplin.data.get(['folders', folder.parent_id], { fields: ['title', 'parent_id'] });
+      const parentFolder = await readNotebookAncestor(folder.parent_id, ['title', 'parent_id']);
       notebook = parentFolder.title + '/' + notebook;
       clearObjectReferences(folder); // Clear previous folder
       folder = parentFolder;
