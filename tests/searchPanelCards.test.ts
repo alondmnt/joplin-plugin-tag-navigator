@@ -49,18 +49,14 @@ type Panel = {
   rightClick: (target: any) => number;
 };
 
-/**
- * Boots a panel in jsdom. DOMPurify is deliberately absent: sanitizeHTML() passes the
- * content through unchanged when it is, so result HTML reaches the DOM without a stand-in
- * sanitiser that could differ from the real one.
- */
-async function loadPanel(): Promise<Panel> {
+/** Boot the panel with the browser build copied into the plugin archive. */
+async function loadPanel(withSanitiser = true): Promise<Panel> {
   const source = fs.readFileSync(
     path.join(__dirname, '..', 'src', 'searchPanelScript.js'), 'utf8');
   const dom = new JSDOM(PANEL_HTML, { runScripts: 'dangerously', pretendToBeVisual: true });
   const window = dom.window;
   window.webviewApi = { postMessage: () => Promise.resolve(), onMessage: () => {} };
-  window.console = { ...console, warn: () => {} };  // silence the missing-DOMPurify notice
+  if (withSanitiser) window.eval(fs.readFileSync(require.resolve('dompurify/purify.min.js'), 'utf8'));
 
   await new Promise<void>(resolve => {
     if (window.document.readyState === 'complete') { return resolve(); }
@@ -328,5 +324,14 @@ test('a click on formatted link text uses only its href', async () => {
   expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'openNote' }));
   panel.card().querySelector('a i').click();
   expect(post).toHaveBeenCalledWith({ name: 'openNote', externalId: ':/' + 'a'.repeat(32) + '#section', line: -1 });
+  panel.window.close();
+});
+
+test('the original Markdown is displayed as plain text when the sanitiser is unavailable', async () => {
+  const panel = await loadPanel(false);
+  panel.render('heading', [makeResult({ html: ['<b>rendered</b>'], text: ['<b>literal</b>'] })]);
+  const section = panel.card().querySelector('.itags-search-resultSection');
+  expect(section.textContent).toBe('<b>literal</b>');
+  expect(section.querySelector('b')).toBeNull();
   panel.window.close();
 });

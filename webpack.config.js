@@ -201,6 +201,7 @@ const pluginConfig = { ...baseConfig, entry: './src/index.ts',
 	plugins: [
 		new CopyPlugin({
 			patterns: [
+				{ from: require.resolve('dompurify/purify.min.js'), to: 'dompurify.min.js' },
 				{
 					from: '**/*',
 					context: path.resolve(__dirname, 'src'),

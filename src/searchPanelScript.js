@@ -208,36 +208,6 @@ const SANITIZE_CONFIG = {
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
 };
 
-/**
- * Sanitize HTML content using DOMPurify to prevent XSS attacks.
- * @param {string} html - The HTML string to sanitize
- * @returns {string} - Sanitized HTML string
- */
-function sanitizeHTML(html) {
-    if (typeof DOMPurify === 'undefined') {
-        console.warn('DOMPurify not loaded, skipping sanitization');
-        return html;
-    }
-    return DOMPurify.sanitize(html, SANITIZE_CONFIG);
-}
-
-function safeSetInnerHTML(element, htmlContent) {
-    // Sanitize HTML content before parsing
-    const sanitized = sanitizeHTML(htmlContent);
-
-    // Create a temporary container to parse the HTML safely
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = sanitized;
-
-    // Clear the target element
-    element.innerHTML = '';
-
-    // Move all nodes from temp container to target element
-    while (tempDiv.firstChild) {
-        element.appendChild(tempDiv.firstChild);
-    }
-}
-
 function highlightText(text, searchTerms, className = 'itags-search-renderedFilter') {
     if (!searchTerms || searchTerms.length === 0) {
         return escapeHtml(text);
@@ -1038,12 +1008,15 @@ function updateResultsArea() {
             entryEl.classList.add('itags-search-resultSection');
             entryEl.dataset.expandLevel = currentLevel;  // Store for click handlers
 
-            // SECURITY FIX: Sanitize HTML before DOM insertion
-            entryEl.innerHTML = sanitizeHTML(entry);
             // Use correct text based on expansion level
             const textForLineNumbers = (currentLevel === 0 || !result.textExpanded?.[index]?.[currentLevel - 1])
                 ? result.text[index]
                 : result.textExpanded[index][currentLevel - 1];
+            if (typeof DOMPurify !== 'undefined' && DOMPurify.isSupported) {
+                entryEl.innerHTML = DOMPurify.sanitize(entry, SANITIZE_CONFIG);
+            } else {
+                entryEl.textContent = textForLineNumbers;
+            }
             addLineNumberToCheckboxes(entryEl, textForLineNumbers);
             entryEl.style.cursor = 'pointer';
 
