@@ -318,3 +318,15 @@ describe('result cards: grouping menu', () => {
     expect(panel.rightClick(title)).toBe(1);
   });
 });
+
+test('a click on formatted link text uses only its href', async () => {
+  const panel = await loadPanel();
+  const post = jest.fn();
+  panel.window.webviewApi.postMessage = post;
+  panel.render('heading', [makeResult({ html: ['<a><b>label</b></a><a href="#section"><i>section</i></a>'] })]);
+  panel.card().querySelector('a b').click();
+  expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'openNote' }));
+  panel.card().querySelector('a i').click();
+  expect(post).toHaveBeenCalledWith({ name: 'openNote', externalId: ':/' + 'a'.repeat(32) + '#section', line: -1 });
+  panel.window.close();
+});

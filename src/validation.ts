@@ -449,7 +449,11 @@ export function validatePanelMessage(message: any): any {
   }
   
   if ('externalId' in message) {
-    if (message.externalId.startsWith('http')) {
+    if (validated.name === 'openNote') {
+      if (typeof message.externalId !== 'string' || message.externalId.length > 8192 ||
+          /[\x00-\x1f\x7f]/.test(message.externalId)) {
+        throw new ValidationError('Invalid link destination', 'externalId', message.externalId);
+      }
       validated.externalId = message.externalId;
     } else {
       validated.externalId = validateExternalId(message.externalId);

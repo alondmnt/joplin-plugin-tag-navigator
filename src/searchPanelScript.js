@@ -1266,19 +1266,12 @@ function createClickHandler(result, index) {
                 source: getCheckboxState(event.target),
                 target: event.target.getAttribute('data-checked') === 'true' ? ' ' : 'x',
             });
-        } else if (event.target.matches('a')) {
+        } else if (event.target.closest('a')) {
             event.preventDefault();
-            let externalId = event.target.href;
-            const prefix = 'services/plugins/';
-            let i = externalId.indexOf(prefix);
-            if (i !== -1) {
-                externalId = externalId.slice(i + prefix.length);
-            }
-            webviewApi.postMessage({
-                name: 'openNote',
-                externalId: externalId ? externalId : event.target.textContent,
-                line: -1,
-            });
+            const href = event.target.closest('a').getAttribute('href');
+            if (!href) return;
+            const target = href.startsWith('#') ? ':/' + result.externalId + href : href;
+            webviewApi.postMessage({ name: 'openNote', externalId: target, line: -1 });
         } else {
             // Get the longest consecutive text segment from the clicked element
             const clickedText = Array.from(event.target.childNodes)
