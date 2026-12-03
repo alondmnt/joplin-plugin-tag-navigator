@@ -13,7 +13,16 @@ export async function notebookShare(note: { parent_id?: string, share_id?: strin
   while (folderId) {
     if (seen.has(folderId)) throw new ViewScopeError('The notebook hierarchy is inconsistent.');
     seen.add(folderId);
-    const folder = await joplin.data.get(['folders', folderId], { fields: ['parent_id', 'share_id'] });
+    const folder = await joplin.data.get(['folders', folderId], { fields: ['parent_id', 'share_id'] }).catch(error => {
+      // The plugin bridge can drop the HTTP status and append a call path to the message.
+      const message = error?.message ?? error;
+      const missing = error?.httpCode != null ? error.httpCode === 404 :
+        typeof message === 'string' && /^(?:Error: )?Not Found(?: \(Calling [\w.]+\))*$/.test(message);
+      if (missing) {
+        throw new ViewScopeError('A notebook in the note’s sharing path could not be found.');
+      }
+      throw error;
+    });
     if (typeof folder?.parent_id !== 'string' || folder.share_id !== note.share_id) {
       throw new ViewScopeError('The note and its notebooks have inconsistent sharing information.');
     }
