@@ -1,11 +1,16 @@
 # Unreleased
 
-- Generated lists, tables and kanban boards in shared notebooks now draw results only from the same share. Directly published notes keep their last generated results when refreshed, including on manual refresh.
-- Refreshing a generated view preserves text outside the results block and skips the write if it detects an edit made during the refresh. Incomplete or duplicate results markers also cause the refresh to skip the write.
-- Search result links open Joplin items, headings, recognised wiki titles, web pages and email addresses. A heading link opens in the note that contains the result. Local file and custom app links are ignored.
-- Search results show plain Markdown when HTML sanitisation is unavailable. The plugin now bundles updated versions of DOMPurify and markdown-it.
-- The navigation panel displays tag names containing quotes, ampersands or angle brackets as entered. Nested tags such as `#js/constructor` can be indexed and displayed.
-- Front matter tags share their indexed line numbers, reducing memory use on notes with many front matter fields.
+- fixed: a list, table or kanban in a shared notebook could include paragraphs from private notes. It now only includes results from the same share
+    - directly published notes keep their last generated results, even on manual refresh
+- fixed: refreshing a generated view preserves text around the results and skips the update if it detects an edit made during the refresh
+    - the refresh also skips notes with incomplete or duplicate results markers
+- fixed: clicking a heading link in a search result opens the heading in the note the result came from
+    - the panel opens Joplin links, recognised wiki titles, web links and email links. It ignores local file links and custom app links
+- fixed: the search panel falls back to plain Markdown if it can't sanitise a result. Updated DOMPurify and markdown-it
+- fixed: the navigation panel displays quotes, ampersands and angle brackets in tag names, and handles nested tags such as `#js/constructor`
+- improved: indexing notes with many front matter fields uses less memory. Tags from the same front matter block now share one set of line numbers
+
+**Full Changelog**: https://github.com/alondmnt/joplin-plugin-tag-navigator/compare/v2.13.0...codex/security-review-fixes
 
 ---
 
