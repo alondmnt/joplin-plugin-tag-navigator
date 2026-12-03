@@ -11,8 +11,6 @@ export const viewList = ['list', 'table', 'kanban'];
 
 const REGEX = {
   query: REGEX_SEARCH.findQuery,
-  results: new RegExp(`${resultsStart}.*${resultsEnd}`, 's'),
-  resultsWithWhitespace: new RegExp(`[\n\s]*${resultsStart}.*${resultsEnd}`, 's'),
   quotedText: /"([^"]+)"/g,
   heading: /^(#{1,6})\s+(.*)$/gm,
 };
@@ -160,74 +158,51 @@ export async function displayResultsInNote(
   }
   resultsString += resultsEnd;
 
-  // Update the note
-  let newBody = note.body;
-  if (REGEX.results.test(note.body)) {
-    newBody = newBody.replace(REGEX.results, resultsString);
-  } else {
-    const queryMatch = REGEX.query.exec(newBody);
-    if (queryMatch) {
-      const insertPosition = noteViewLocation === 'before' 
-        ? queryMatch.index 
-        : queryMatch.index + queryMatch[0].length;
-
-      // Add newline before results if needed
-      const needsNewlineBefore = insertPosition > 0 && newBody[insertPosition - 1] !== '\n';
-
-      newBody = newBody.slice(0, insertPosition) + 
-                (needsNewlineBefore ? '\n\n' : '') +
-                resultsString +
-                newBody.slice(insertPosition);
-    } else {
-      // Ensure there's a newline before appending if the note doesn't end with one
-      if (newBody && !newBody.endsWith('\n')) {
-        newBody += '\n';
-      }
-      newBody += resultsString + '\n';
-    }
-  }
-  let currentNote = await joplin.workspace.selectedNote();
-  if (newBody !== note.body) {
-    await joplin.data.put(['notes', note.id], null, { body: newBody });
-    if (!currentNote) { return null; }
-    if (currentNote.id === note.id) {
-      try {
-        await joplin.commands.execute('editor.setText', newBody);
-      } catch (error) {
-        console.debug('itags.displayResultsInNote: error', error);
-      }
-    }
-  }
-  if (!currentNote) { return null; }
-  const updatedCurrentNote = currentNote.id === note.id;
-  currentNote = clearObjectReferences(currentNote);
-
-  if (updatedCurrentNote) {
-    return { tableColumns, tableDefaultValues, tableColumnSeparators };
-  } else {
-    return null;
-  }
+  const updated = await writeGeneratedBlock(note, resultsString, noteViewLocation);
+  return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
 
-/**
- * Removes search results section from a note
- * @param note The note to remove results from
- */
-export async function removeResults(note: { id: string, body: string }): Promise<void> {
-  if (REGEX.resultsWithWhitespace.test(note.body)) {
-    const newBody = note.body.replace(REGEX.resultsWithWhitespace, '');
-    await joplin.data.put(['notes', note.id], null, { body: newBody });
-    let currentNote = await joplin.workspace.selectedNote();
-    if (!currentNote) { return; }
-    if (currentNote.id === note.id) {
-      try {
-        await joplin.commands.execute('editor.setText', newBody);
-      } catch (error) {
-        console.debug('itags.removeResults: error', error);
-      }
+/** Replace a single complete generated block, leaving surrounding text byte-for-byte intact. */
+export function withGeneratedBlock(body: string, block: string, location: string): string {
+  const start = body.indexOf(resultsStart);
+  const end = body.indexOf(resultsEnd);
+  if (start >= 0 || end >= 0) {
+    if (start < 0 || end < start || start !== body.lastIndexOf(resultsStart) || end !== body.lastIndexOf(resultsEnd)) {
+      return body;
     }
-    currentNote = clearObjectReferences(currentNote);
+    return body.slice(0, start) + block + body.slice(end + resultsEnd.length);
   }
+  if (!block) return body;
+  const query = REGEX.query.exec(body);
+  if (!query) return body;
+  const at = location === 'before' ? query.index : query.index + query[0].length;
+  const separator = at > 0 && body[at - 1] !== '\n' ? '\n\n' : '';
+  return body.slice(0, at) + separator + block + body.slice(at);
+}
+
+/** Persist results only while the body used for rendering is still current. */
+async function writeGeneratedBlock(note: { id: string, body: string }, block: string, location = 'before'): Promise<boolean> {
+  const body = withGeneratedBlock(note.body, block, location);
+  if (body === note.body) return (await joplin.workspace.selectedNote())?.id === note.id;
+  const latest = await joplin.data.get(['notes', note.id], { fields: ['body'] });
+  if (latest?.body !== note.body) return false;
+  await joplin.data.put(['notes', note.id], null, { body });
+
+  const selected = await joplin.workspace.selectedNote();
+  if (selected?.id !== note.id) return false;
+  if (selected.body === note.body || selected.body === body) {
+    try {
+      await joplin.commands.execute('editor.setText', body);
+    } catch (error) {
+      console.debug('itags.writeGeneratedBlock: editor unavailable', error);
+    }
+  }
+  return true;
+}
+
+/** Remove generated results without touching user text outside the markers. */
+export async function removeResults(note: { id: string, body: string }): Promise<void> {
+  if (note.body.includes(resultsStart)) await writeGeneratedBlock(note, '');
 }
 
 /**
