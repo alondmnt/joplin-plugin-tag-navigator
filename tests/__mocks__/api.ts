@@ -20,16 +20,22 @@ const joplin = {
       visible: jest.fn(),
       onMessage: jest.fn(),
       postMessage: jest.fn(),
+      setHtml: jest.fn(),
+      addScript: jest.fn(),
     },
     dialogs: {
+      create: jest.fn(),
       showMessageBox: jest.fn(),
       showToast: jest.fn(),
     },
     toolbarButtons: {
       create: jest.fn(),
     },
+    menus: { create: jest.fn() },
+    menuItems: { create: jest.fn() },
   },
   workspace: {
+    filterEditorContextMenu: jest.fn(),
     selectedNote: jest.fn(),
     onNoteChange: jest.fn(),
     onNoteSelectionChange: jest.fn(),

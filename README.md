@@ -229,6 +229,12 @@ Tag values are a bit similar to nested tags as multiple parts of the tag are tre
 - The value operator can be customised in the plugin settings.
 - It should also be noted that while nested tags are widely used in note apps, tag values are less common.
 
+### Generated views in shared notebooks
+
+A generated list, table or kanban in a shared notebook uses results from that same share. A directly published note or inconsistent sharing metadata pauses generation. The search panel continues to use the configured index. A later successful refresh replaces the previous result block. Check previously shared views for private text that may already have synced.
+
+Joplin’s note metadata identifies the root of a published note. A linked note may also be visible through recursive publication. Review generated views before publishing linked notes.
+
 ### Front matter tags
 
 > **TL;DR:** YAML front matter fields are converted to inline tags automatically.

@@ -289,3 +289,34 @@ describe('issue #38 repro: extended regex with + and // prefixes', () => {
     expect(db.searchBy('tag', '//⏰/2026-04-07', false)['note1']).toEqual(new Set([3]));
   });
 });
+
+describe('front matter line membership', () => {
+  test.each([false, true])('overlapping body tags and inheritance (%p)', async inheritTags => {
+    const db = new NoteDatabase();
+    const settings = makeTagSettings({ inheritTags });
+    const note = makeNote('---\ntags: [red, blue]\n---\n#red\n#green\nplain');
+    await processNote(db, note, settings);
+    expect(db.searchBy('tag', '#red', false).note1).toEqual(new Set(inheritTags ? [0, 1, 2, 3, 4] : [0, 1, 2, 3]));
+    expect(db.searchBy('tag', '#blue', true).note1).toEqual(new Set(inheritTags ? [] : [3, 4]));
+    expect(db.getTagCount('#frontmatter')).toBe(3);
+    await processNote(db, note, settings);
+    expect(db.getTagCount('#red')).toBe(inheritTags ? 5 : 4);
+    db.removeNote(note.id);
+    expect(db.getTags()).toEqual([]);
+  });
+
+  test('index construction adds linearly many set entries as front matter grows', async () => {
+    /** Count actual set insertions during indexing, independently of elapsed time or GC. */
+    async function insertions(size: number): Promise<number> {
+      const body = ['---', ...Array.from({ length: size }, (_, i) => 'property' + i + ': value'), '---'].join('\n');
+      const spy = jest.spyOn(Set.prototype, 'add');
+      try {
+        await processNote(new NoteDatabase(), makeNote(body), makeTagSettings({ inheritTags: true }));
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    expect(await insertions(128)).toBeLessThan(2.5 * await insertions(64));
+  });
+});

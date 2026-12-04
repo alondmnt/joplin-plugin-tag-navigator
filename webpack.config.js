@@ -201,6 +201,7 @@ const pluginConfig = { ...baseConfig, entry: './src/index.ts',
 	plugins: [
 		new CopyPlugin({
 			patterns: [
+				{ from: require.resolve('dompurify/purify.min.js'), to: 'dompurify.min.js' },
 				{
 					from: '**/*',
 					context: path.resolve(__dirname, 'src'),
@@ -326,6 +327,13 @@ const updateVersion = () => {
 	const packageJson = getPackageJson();
 	packageJson.version = increaseVersion(packageJson.version);
 	fs.writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
+
+	// npm records the root package version in both lockfile package records.
+	const lockPath = path.join(rootDir, 'package-lock.json');
+	const lock = fs.readJsonSync(lockPath);
+	lock.version = packageJson.version;
+	lock.packages[''].version = packageJson.version;
+	fs.writeJsonSync(lockPath, lock, { spaces: 2 });
 
 	// Bump the manifest version via a targeted text replacement so the rest of
 	// the file's formatting (inline arrays, tab indent, trailing newline) is

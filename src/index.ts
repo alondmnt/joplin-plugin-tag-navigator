@@ -3,9 +3,10 @@ import { ContentScriptType, MenuItemLocation, ToolbarButtonLocation } from 'api/
 import * as debounce from 'lodash.debounce';
 import { getConversionSettings, getNoteViewSettings, getTagSettings, registerSettings, getResultSettings, excludeNotebook, includeNotebook, DEFAULT_QUERY_MODE, invalidateSettingsCache } from './settings';
 import { convertAllNotesToInlineTags, convertAllNotesToJoplinTags, convertNoteToInlineTags, convertNoteToJoplinTags } from './converter';
-import { getNavTagLines, TagCount, TagLine, updateNavPanel } from './navPanel';
+import { getNavTagLines, TagCount, TagLine, updateNavPanel, setNavPanelScope } from './navPanel';
 import { DatabaseManager, processAllNotes, processNote } from './db';
 import { createTableEntryNote, displayInAllNotes, displayResultsInNote, removeResults, viewList, TagSeparatorType } from './noteView';
+import { ViewScopeError } from './viewSharing';
 import { runSearch, GroupedResult } from './search';
 import { QueryRecord, focusSearchPanel, registerSearchPanel, updatePanelResults, updatePanelSettings, saveQuery, loadQuery, updatePanelQuery, processMessage, updatePanelTagData, updatePanelNoteData } from './searchPanel';
 import { RELEASE_NOTES } from './release';
@@ -241,10 +242,14 @@ joplin.plugins.register({
       await updatePanelTagData(searchPanel, DatabaseManager.getDatabase());
       await updatePanelNoteData(searchPanel, DatabaseManager.getDatabase());
 
-      // Update search results
-      const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
-      lastSearchResults = results; // Cache the results
-      await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
+      try {
+        const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
+        lastSearchResults = results;
+        await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
+      } catch (error) {
+        // A missing notebook in the panel query should not hold up independent saved views.
+        if (!(error instanceof ViewScopeError)) throw error;
+      }
 
       // Update note view
       if (await joplin.settings.value('itags.periodicNoteUpdate')) {
@@ -510,7 +515,7 @@ joplin.plugins.register({
         const tagSettings = await getTagSettings();
         const viewSettings = await getNoteViewSettings();
         const resultSettings = await getResultSettings();
-        const result = await displayResultsInNote(DatabaseManager.getDatabase(), note, tagSettings, viewSettings, resultSettings);
+        const result = await displayResultsInNote(DatabaseManager.getDatabase(), note, tagSettings, viewSettings, resultSettings, true);
         if (result) {
           currentTableColumns = result.tableColumns;
           currentTableDefaultValues = result.tableDefaultValues;
@@ -1024,8 +1029,8 @@ joplin.plugins.register({
           // Update the panel
           await updateNavPanel(navPanel, tagLines, tagCount);
         }
-        if (message.name === 'updateSetting') {
-          await joplin.settings.setValue(message.field, message.value);
+        if (message.name === 'setNavPanelScope') {
+          await setNavPanelScope(message.value);
         }
         if (message.name === 'searchTag') {
           // Reset to global settings for new searches (don't preserve existing options)

@@ -49,18 +49,14 @@ type Panel = {
   rightClick: (target: any) => number;
 };
 
-/**
- * Boots a panel in jsdom. DOMPurify is deliberately absent: sanitizeHTML() passes the
- * content through unchanged when it is, so result HTML reaches the DOM without a stand-in
- * sanitiser that could differ from the real one.
- */
-async function loadPanel(): Promise<Panel> {
+/** Boot the panel with the browser build copied into the plugin archive. */
+async function loadPanel(withSanitiser = true): Promise<Panel> {
   const source = fs.readFileSync(
     path.join(__dirname, '..', 'src', 'searchPanelScript.js'), 'utf8');
   const dom = new JSDOM(PANEL_HTML, { runScripts: 'dangerously', pretendToBeVisual: true });
   const window = dom.window;
   window.webviewApi = { postMessage: () => Promise.resolve(), onMessage: () => {} };
-  window.console = { ...console, warn: () => {} };  // silence the missing-DOMPurify notice
+  if (withSanitiser) window.eval(fs.readFileSync(require.resolve('dompurify/purify.min.js'), 'utf8'));
 
   await new Promise<void>(resolve => {
     if (window.document.readyState === 'complete') { return resolve(); }
@@ -317,4 +313,54 @@ describe('result cards: grouping menu', () => {
     const title = panel.card().querySelector(':scope > h3');
     expect(panel.rightClick(title)).toBe(1);
   });
+});
+
+test('a click on formatted link text uses only its href', async () => {
+  const panel = await loadPanel();
+  const post = jest.fn();
+  panel.window.webviewApi.postMessage = post;
+  panel.render('heading', [makeResult({ html: ['<a><b>label</b></a><a href="#section"><i>section</i></a>'] })]);
+  panel.card().querySelector('a b').click();
+  expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'openNote' }));
+  panel.card().querySelector('a i').click();
+  expect(post).toHaveBeenCalledWith({ name: 'openNote', externalId: ':/' + 'a'.repeat(32) + '#section', line: -1 });
+  panel.window.close();
+});
+
+test('the original Markdown is displayed as plain text when the sanitiser is unavailable', async () => {
+  const panel = await loadPanel(false);
+  panel.render('heading', [makeResult({ html: ['<b>rendered</b>'], text: ['<b>literal</b>'] })]);
+  const section = panel.card().querySelector('.itags-search-resultSection');
+  expect(section.textContent).toBe('<b>literal</b>');
+  expect(section.querySelector('b')).toBeNull();
+  panel.window.close();
+});
+
+test('plain-text clicks use the source line, including in expanded context', async () => {
+  const panel = await loadPanel(false);
+  const post = jest.fn();
+  panel.window.webviewApi.postMessage = post;
+  panel.render('heading', [makeResult({
+    text: ['repeat\nrepeat'], lineNumbers: [[12, 18]],
+    textExpanded: [['context\nrepeat\nrepeat']], lineNumbersExpanded: [[[11, 12, 18]]],
+    htmlExpanded: [['<p>context</p><p>repeat</p><p>repeat</p>']], expandLevels: [1],
+  })]);
+  const section = () => panel.card().querySelector('.itags-search-resultSection');
+  /** Click the element displaying the last occurrence, regardless of how the card groups text nodes. */
+  function clickLastRepeat() {
+    const walker = panel.window.document.createTreeWalker(section(), panel.window.NodeFilter.SHOW_TEXT);
+    let target;
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent.includes('repeat')) target = walker.currentNode.parentElement;
+    }
+    target.click();
+  }
+  const expected = { name: 'openNote', externalId: ':/' + 'a'.repeat(32), line: 18 };
+  clickLastRepeat();
+  expect(post).toHaveBeenCalledWith(expected);
+  post.mockClear();
+  section().querySelector('.itags-search-expandContext').click();
+  clickLastRepeat();
+  expect(post).toHaveBeenCalledWith(expected);
+  panel.window.close();
 });

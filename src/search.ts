@@ -1,3 +1,4 @@
+import { notebookShare, readNotebookAncestor, ViewScopeError } from './viewSharing';
 import joplin from 'api';
 import { getResultSettings, getTagSettings, TagSettings } from './settings';
 import { NoteDatabase, ResultSet, intersectSets, unionSets } from './db';
@@ -85,7 +86,8 @@ export const REGEX = {
  */
 export async function runSearch(
   db: NoteDatabase,
-  params: QueryRecord
+  params: QueryRecord,
+  sourceShare = ''
 ): Promise<GroupedResult[]> {
   const query = params.query;
   let currentNote = (await joplin.workspace.selectedNote()) || {};
@@ -99,7 +101,8 @@ export async function runSearch(
     queryResults,
     groupingMode,
     settings,
-    resultSettings.contextExpansionStep
+    resultSettings.contextExpansionStep,
+    sourceShare
   );
 
   // Sort results using options with fallbacks to global settings
@@ -297,7 +300,8 @@ async function processQueryResults(
   queryResults: ResultSet,
   groupingMode: string,
   tagSettings: TagSettings,
-  contextExpansionStep: number = 0
+  contextExpansionStep: number = 0,
+  sourceShare = ''
 ): Promise<GroupedResult[]> {
   const groupedResults: GroupedResult[] = [];
   if (!queryResults) return groupedResults;
@@ -360,8 +364,8 @@ async function processQueryResults(
   // Delegate 'none' to 'item' grouping; we flatten after
   const effectiveMode = groupingMode === 'none' ? 'item' : groupingMode;
   await processBatch(pendingResults, tagSettings.readBatchSize, async (colorResult) => {
-    const populated = await getTextAndTitleByGroup(colorResult, tagSettings.fullNotebookPath, effectiveMode, db, tagSettings, contextExpansionStep);
-    groupedResults.push(populated);
+    const populated = await getTextAndTitleByGroup(colorResult, tagSettings.fullNotebookPath, effectiveMode, db, tagSettings, contextExpansionStep, sourceShare);
+    if (populated) groupedResults.push(populated);
   });
 
   // Flatten: split each multi-section result into individual single-section results
@@ -417,10 +421,18 @@ async function getTextAndTitleByGroup(
   groupingMode: string,
   db: NoteDatabase,
   tagSettings: TagSettings,
-  contextExpansionStep: number = 0
-): Promise<GroupedResult> {
+  contextExpansionStep: number = 0,
+  sourceShare = ''
+): Promise<GroupedResult | null> {
   let note = await joplin.data.get(['notes', result.externalId],
-    { fields: ['title', 'body', 'updated_time', 'created_time', 'user_updated_time', 'user_created_time', 'parent_id'] });
+    { fields: ['title', 'body', 'updated_time', 'created_time', 'user_updated_time', 'user_created_time', 'parent_id', ...(sourceShare ? ['share_id'] : [])] });
+  if (sourceShare) {
+    if (await notebookShare(note) !== sourceShare) return null;
+    // Grouping uses indexed tags and line numbers as well as the live body.
+    if (note.updated_time !== db.getNoteUpdatedTime(result.externalId)) {
+      throw new ViewScopeError('The source note changed. Refresh the index before updating this view.');
+    }
+  }
   let folder: any;
   try {
     folder = await joplin.data.get(['folders', note.parent_id], { fields: ['title', 'parent_id'] });
@@ -430,7 +442,7 @@ async function getTextAndTitleByGroup(
   let notebook = folder.title + '/';
   if (fullPath) {
     while (folder.parent_id) {
-      const parentFolder = await joplin.data.get(['folders', folder.parent_id], { fields: ['title', 'parent_id'] });
+      const parentFolder = await readNotebookAncestor(folder.parent_id, ['title', 'parent_id']);
       notebook = parentFolder.title + '/' + notebook;
       clearObjectReferences(folder); // Clear previous folder
       folder = parentFolder;

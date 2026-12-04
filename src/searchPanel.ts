@@ -5,10 +5,9 @@ import * as markdownItTaskLists from 'markdown-it-task-lists';
 import * as prism from './prism.js';
 import { TagSettings, getTagSettings, queryEnd, queryStart, getResultSettings, getStandardGroupingKeys, DEFAULT_QUERY_MODE } from './settings';
 import {
-  CHECKBOX_STATES, checkboxClasses, checkboxLineRegex, defaultTagCss, escapeRegex, tagClasses,
+  CHECKBOX_STATES, checkboxClasses, checkboxLineRegex, defaultTagCss, escapeHtml, escapeRegex, tagClasses,
 } from './utils';
 import { GroupedResult, Query, QueryRecord, runSearch, sortResults } from './search';
-import { noteIdRegex } from './parser';
 import { NoteDatabase, processNote } from './db';
 import { validatePanelMessage, ValidationError } from './validation';
 import { clearObjectReferences, clearApiResponse, createManagedTimeout } from './memory';
@@ -241,6 +240,34 @@ export async function processMessage(
   }
 }
 
+/** Resolve a panel link to a specific Joplin command before it crosses the host boundary. */
+export function resolveResultLink(raw: string, db: NoteDatabase, currentId?: string):
+  { command: 'openItem' | 'openNote', target: string, noteId?: string } | null {
+  if (!raw) return null;
+  const href = raw.trim();
+  const item = /^:\/([a-f0-9]{32})(#[^\s]*)?$/i.exec(href);
+  if (item) return { command: 'openItem', target: href, noteId: item[1] };
+  if (href.startsWith('#') && currentId && /^[a-f0-9]{32}$/i.test(currentId)) {
+    return { command: 'openItem', target: ':/' + currentId + href, noteId: currentId };
+  }
+  if (/^(https?:\/\/|mailto:)/i.test(href)) {
+    try {
+      return { command: 'openItem', target: new URL(href).href };
+    } catch {
+      return null;
+    }
+  }
+  // Wiki titles resolve locally. An unresolved title never reaches openItem.
+  let title: string;
+  try {
+    title = decodeURIComponent(href);
+  } catch {
+    title = href;
+  }
+  const id = db.getNoteId(title);
+  return id ? { command: 'openNote', target: id, noteId: id } : null;
+}
+
 /**
  * Processes a validated panel message
  * @param message - Validated message from the search panel
@@ -348,24 +375,17 @@ async function processValidatedMessage(
     await updatePanelNoteData(searchPanel, db);
 
   } else if (message.name === 'openNote') {
+    const currentNote = await joplin.workspace.selectedNote();
+    const link = resolveResultLink(message.externalId, db, currentNote?.id);
+    if (!link) return lastSearchResults;
     try {
       await joplin.commands.execute('dismissPluginPanels');
     } catch {
       // Ignore errors (not on mobile, or old version)
     }
-    const dbNote = db.getNoteId(message.externalId);
-    const currentNote = await joplin.workspace.selectedNote();
-    const noteId = noteIdRegex.test(message.externalId) ? noteIdRegex.exec(message.externalId)[1] : dbNote;
-
-    if ((!currentNote) || (currentNote.id !== noteId)) {
-      // Skip if the note is already open
-      // This will also happen if we try to open a heading in an already open note
+    if (!currentNote || link.noteId !== currentNote.id || link.target.includes('#')) {
       try {
-        if (dbNote) {
-          await joplin.commands.execute('openNote', dbNote);
-        } else {
-          await joplin.commands.execute('openItem', message.externalId);
-        }
+        await joplin.commands.execute(link.command, link.target);
       } catch (error) {
         console.debug('itags.openNote: error', error);
       }
@@ -865,7 +885,7 @@ function renderHTML(groupedResults: GroupedResult[], tagRegex: RegExp, resultMar
     }
 
     processedSection = processedSection
-      .replace(REGEX.wikiLink, '<a href="$1">$1</a>');
+      .replace(REGEX.wikiLink, (_, title) => '<a href="' + escapeHtml(title) + '">' + escapeHtml(title) + '</a>');
     if (colorTodos) {
       processedSection = renderCheckboxes(processedSection);
     }
@@ -1546,16 +1566,6 @@ async function showCustomSortDialog(
     // Ensure we have valid strings for the dialog with proper fallbacks
     const validSortBy = currentSortBy || 'modified';
     const validSortOrder = currentSortOrder || 'desc';
-
-    // Basic HTML escaping function
-    const escapeHtml = (text: string) => {
-      return text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    };
 
     await joplin.views.dialogs.setHtml(sortDialogHandle, `
       <h2>Custom Sort</h2>

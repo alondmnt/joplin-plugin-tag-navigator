@@ -208,36 +208,6 @@ const SANITIZE_CONFIG = {
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
 };
 
-/**
- * Sanitize HTML content using DOMPurify to prevent XSS attacks.
- * @param {string} html - The HTML string to sanitize
- * @returns {string} - Sanitized HTML string
- */
-function sanitizeHTML(html) {
-    if (typeof DOMPurify === 'undefined') {
-        console.warn('DOMPurify not loaded, skipping sanitization');
-        return html;
-    }
-    return DOMPurify.sanitize(html, SANITIZE_CONFIG);
-}
-
-function safeSetInnerHTML(element, htmlContent) {
-    // Sanitize HTML content before parsing
-    const sanitized = sanitizeHTML(htmlContent);
-
-    // Create a temporary container to parse the HTML safely
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = sanitized;
-
-    // Clear the target element
-    element.innerHTML = '';
-
-    // Move all nodes from temp container to target element
-    while (tempDiv.firstChild) {
-        element.appendChild(tempDiv.firstChild);
-    }
-}
-
 function highlightText(text, searchTerms, className = 'itags-search-renderedFilter') {
     if (!searchTerms || searchTerms.length === 0) {
         return escapeHtml(text);
@@ -1038,12 +1008,21 @@ function updateResultsArea() {
             entryEl.classList.add('itags-search-resultSection');
             entryEl.dataset.expandLevel = currentLevel;  // Store for click handlers
 
-            // SECURITY FIX: Sanitize HTML before DOM insertion
-            entryEl.innerHTML = sanitizeHTML(entry);
             // Use correct text based on expansion level
             const textForLineNumbers = (currentLevel === 0 || !result.textExpanded?.[index]?.[currentLevel - 1])
                 ? result.text[index]
                 : result.textExpanded[index][currentLevel - 1];
+            const plainText = typeof DOMPurify === 'undefined' || !DOMPurify.isSupported;
+            if (plainText) {
+                entryEl.style.whiteSpace = 'pre-wrap';
+                textForLineNumbers.split('\n').forEach((line, i, lines) => {
+                    const span = document.createElement('span');
+                    span.textContent = i + 1 < lines.length ? line + '\n' : line;
+                    entryEl.appendChild(span);
+                });
+            } else {
+                entryEl.innerHTML = DOMPurify.sanitize(entry, SANITIZE_CONFIG);
+            }
             addLineNumberToCheckboxes(entryEl, textForLineNumbers);
             entryEl.style.cursor = 'pointer';
 
@@ -1070,7 +1049,7 @@ function updateResultsArea() {
             }
 
             // Add click handlers
-            addEventListenerWithTracking(entryEl, 'click', createClickHandler(result, index));
+            addEventListenerWithTracking(entryEl, 'click', createClickHandler(result, index, plainText));
             addEventListenerWithTracking(entryEl, 'contextmenu', createContextMenuHandler(result, index));
 
             contentContainer.appendChild(entryEl);
@@ -1225,7 +1204,7 @@ function attachCardControls(chromeEl, result, contentContainer) {
 }
 
 // Helper function to create click handler
-function createClickHandler(result, index) {
+function createClickHandler(result, index, plainText) {
     return (event) => {
         // Get expansion level to use correct line mapping
         const expandLevel = parseInt(event.currentTarget.dataset.expandLevel) || 0;
@@ -1266,19 +1245,12 @@ function createClickHandler(result, index) {
                 source: getCheckboxState(event.target),
                 target: event.target.getAttribute('data-checked') === 'true' ? ' ' : 'x',
             });
-        } else if (event.target.matches('a')) {
+        } else if (event.target.closest('a')) {
             event.preventDefault();
-            let externalId = event.target.href;
-            const prefix = 'services/plugins/';
-            let i = externalId.indexOf(prefix);
-            if (i !== -1) {
-                externalId = externalId.slice(i + prefix.length);
-            }
-            webviewApi.postMessage({
-                name: 'openNote',
-                externalId: externalId ? externalId : event.target.textContent,
-                line: -1,
-            });
+            const href = event.target.closest('a').getAttribute('href');
+            if (!href) return;
+            const target = href.startsWith('#') ? ':/' + result.externalId + href : href;
+            webviewApi.postMessage({ name: 'openNote', externalId: target, line: -1 });
         } else {
             // Get the longest consecutive text segment from the clicked element
             const clickedText = Array.from(event.target.childNodes)
@@ -1290,23 +1262,15 @@ function createClickHandler(result, index) {
                     return longest;
                 }, '');
 
-            // Get the source text and split into lines
-            const sourceText = getText();
-            const lines = sourceText.split('\n');
-
-            // Find the line containing the clicked text
-            let foundLine = 0;
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].includes(clickedText)) {
-                    foundLine = i;
-                    break;
-                }
-            }
+            // Plain-text spans map directly to source positions, even when two lines are identical.
+            const foundLine = plainText
+                ? Array.prototype.indexOf.call(event.currentTarget.children, event.target)
+                : getText().split('\n').findIndex(line => line.includes(clickedText));
 
             webviewApi.postMessage({
                 name: 'openNote',
                 externalId: ':/' + result.externalId,
-                line: getFileLine(foundLine) || getFileLine(0),
+                line: getFileLine(foundLine) ?? getFileLine(0),
             });
         }
     };
