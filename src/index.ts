@@ -6,6 +6,7 @@ import { convertAllNotesToInlineTags, convertAllNotesToJoplinTags, convertNoteTo
 import { getNavTagLines, TagCount, TagLine, updateNavPanel, setNavPanelScope } from './navPanel';
 import { DatabaseManager, processAllNotes, processNote } from './db';
 import { createTableEntryNote, displayInAllNotes, displayResultsInNote, removeResults, viewList, TagSeparatorType } from './noteView';
+import { ViewScopeError } from './viewSharing';
 import { runSearch, GroupedResult } from './search';
 import { QueryRecord, focusSearchPanel, registerSearchPanel, updatePanelResults, updatePanelSettings, saveQuery, loadQuery, updatePanelQuery, processMessage, updatePanelTagData, updatePanelNoteData } from './searchPanel';
 import { RELEASE_NOTES } from './release';
@@ -241,10 +242,14 @@ joplin.plugins.register({
       await updatePanelTagData(searchPanel, DatabaseManager.getDatabase());
       await updatePanelNoteData(searchPanel, DatabaseManager.getDatabase());
 
-      // Update search results
-      const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
-      lastSearchResults = results; // Cache the results
-      await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
+      try {
+        const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
+        lastSearchResults = results;
+        await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
+      } catch (error) {
+        // A missing notebook in the panel query should not hold up independent saved views.
+        if (!(error instanceof ViewScopeError)) throw error;
+      }
 
       // Update note view
       if (await joplin.settings.value('itags.periodicNoteUpdate')) {
