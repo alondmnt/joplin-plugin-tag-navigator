@@ -1012,10 +1012,16 @@ function updateResultsArea() {
             const textForLineNumbers = (currentLevel === 0 || !result.textExpanded?.[index]?.[currentLevel - 1])
                 ? result.text[index]
                 : result.textExpanded[index][currentLevel - 1];
-            if (typeof DOMPurify !== 'undefined' && DOMPurify.isSupported) {
-                entryEl.innerHTML = DOMPurify.sanitize(entry, SANITIZE_CONFIG);
+            const plainText = typeof DOMPurify === 'undefined' || !DOMPurify.isSupported;
+            if (plainText) {
+                entryEl.style.whiteSpace = 'pre-wrap';
+                textForLineNumbers.split('\n').forEach((line, i, lines) => {
+                    const span = document.createElement('span');
+                    span.textContent = i + 1 < lines.length ? line + '\n' : line;
+                    entryEl.appendChild(span);
+                });
             } else {
-                entryEl.textContent = textForLineNumbers;
+                entryEl.innerHTML = DOMPurify.sanitize(entry, SANITIZE_CONFIG);
             }
             addLineNumberToCheckboxes(entryEl, textForLineNumbers);
             entryEl.style.cursor = 'pointer';
@@ -1043,7 +1049,7 @@ function updateResultsArea() {
             }
 
             // Add click handlers
-            addEventListenerWithTracking(entryEl, 'click', createClickHandler(result, index));
+            addEventListenerWithTracking(entryEl, 'click', createClickHandler(result, index, plainText));
             addEventListenerWithTracking(entryEl, 'contextmenu', createContextMenuHandler(result, index));
 
             contentContainer.appendChild(entryEl);
@@ -1198,7 +1204,7 @@ function attachCardControls(chromeEl, result, contentContainer) {
 }
 
 // Helper function to create click handler
-function createClickHandler(result, index) {
+function createClickHandler(result, index, plainText) {
     return (event) => {
         // Get expansion level to use correct line mapping
         const expandLevel = parseInt(event.currentTarget.dataset.expandLevel) || 0;
@@ -1256,23 +1262,15 @@ function createClickHandler(result, index) {
                     return longest;
                 }, '');
 
-            // Get the source text and split into lines
-            const sourceText = getText();
-            const lines = sourceText.split('\n');
-
-            // Find the line containing the clicked text
-            let foundLine = 0;
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].includes(clickedText)) {
-                    foundLine = i;
-                    break;
-                }
-            }
+            // Plain-text spans map directly to source positions, even when two lines are identical.
+            const foundLine = plainText
+                ? Array.prototype.indexOf.call(event.currentTarget.children, event.target)
+                : getText().split('\n').findIndex(line => line.includes(clickedText));
 
             webviewApi.postMessage({
                 name: 'openNote',
                 externalId: ':/' + result.externalId,
-                line: getFileLine(foundLine) || getFileLine(0),
+                line: getFileLine(foundLine) ?? getFileLine(0),
             });
         }
     };

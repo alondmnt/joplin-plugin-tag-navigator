@@ -335,3 +335,32 @@ test('the original Markdown is displayed as plain text when the sanitiser is una
   expect(section.querySelector('b')).toBeNull();
   panel.window.close();
 });
+
+test('plain-text clicks use the source line, including in expanded context', async () => {
+  const panel = await loadPanel(false);
+  const post = jest.fn();
+  panel.window.webviewApi.postMessage = post;
+  panel.render('heading', [makeResult({
+    text: ['repeat\nrepeat'], lineNumbers: [[12, 18]],
+    textExpanded: [['context\nrepeat\nrepeat']], lineNumbersExpanded: [[[11, 12, 18]]],
+    htmlExpanded: [['<p>context</p><p>repeat</p><p>repeat</p>']], expandLevels: [1],
+  })]);
+  const section = () => panel.card().querySelector('.itags-search-resultSection');
+  /** Click the element displaying the last occurrence, regardless of how the card groups text nodes. */
+  function clickLastRepeat() {
+    const walker = panel.window.document.createTreeWalker(section(), panel.window.NodeFilter.SHOW_TEXT);
+    let target;
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent.includes('repeat')) target = walker.currentNode.parentElement;
+    }
+    target.click();
+  }
+  const expected = { name: 'openNote', externalId: ':/' + 'a'.repeat(32), line: 18 };
+  clickLastRepeat();
+  expect(post).toHaveBeenCalledWith(expected);
+  post.mockClear();
+  section().querySelector('.itags-search-expandContext').click();
+  clickLastRepeat();
+  expect(post).toHaveBeenCalledWith(expected);
+  panel.window.close();
+});
