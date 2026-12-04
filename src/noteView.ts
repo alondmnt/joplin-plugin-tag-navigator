@@ -1,5 +1,5 @@
 import joplin from 'api';
-import { getTagSettings, TagSettings, resultsEnd, resultsStart, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
+import { getTagSettings, TagSettings, queryStart, queryEnd, resultsStart, resultsEnd, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
 import { escapeRegex } from './utils';
 import { formatFrontMatter, loadQuery, QueryRecord, REGEX as REGEX_SEARCH } from './searchPanel';
 import { GroupedResult, runSearch, normalizeIndentation, sortResults } from './search';
@@ -13,7 +13,7 @@ export const viewList = ['list', 'table', 'kanban'];
 
 const REGEX = {
   query: REGEX_SEARCH.findQuery,
-  resultMarker: new RegExp(`${escapeRegex(resultsStart)}|${escapeRegex(resultsEnd)}`, 'g'),
+  reservedMarker: new RegExp([queryStart, queryEnd, resultsStart, resultsEnd].map(escapeRegex).join('|'), 'g'),
   quotedText: /"([^"]+)"/g,
   heading: /^(#{1,6})\s+(.*)$/gm,
 };
@@ -185,8 +185,8 @@ async function renderNoteView(
 
     resultsString += await buildKanban(sortedKanbanResults, tagSettings, viewSettings);
   }
-  // A source title or paragraph can quote the same markers used to find this block on the next refresh.
-  const content = resultsString.replace(REGEX.resultMarker, marker => '&lt;' + marker.slice(1));
+  // A source title or paragraph can quote the markers used to locate the saved query or its results.
+  const content = resultsString.replace(REGEX.reservedMarker, marker => '&lt;' + marker.slice(1));
   const updated = await writeGeneratedBlock(note, resultsStart + content + resultsEnd, noteViewLocation, share);
   return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
