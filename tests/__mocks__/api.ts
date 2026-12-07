@@ -1,5 +1,6 @@
 /** Minimal mock of the Joplin plugin API for unit tests. */
 const joplin = {
+  versionInfo: jest.fn(),
   data: {
     get: jest.fn(),
     put: jest.fn(),

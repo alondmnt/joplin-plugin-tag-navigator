@@ -1,7 +1,7 @@
 # Unreleased
 
 - fixed: a list, table or kanban in a shared notebook could include paragraphs from private notes. It now only includes results from the same share
-    - directly published notes keep their last generated results, even on manual refresh
+    - directly published notes keep their last generated results until you manually refresh and confirm
 - fixed: refreshing a generated view preserves text around the results and skips the update if it detects an edit made during the refresh
     - the refresh also skips notes with incomplete or duplicate results markers
 - fixed: clicking a heading link in a search result opens the heading in the note the result came from

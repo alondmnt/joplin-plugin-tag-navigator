@@ -509,13 +509,13 @@ joplin.plugins.register({
       name: 'itags.refreshNoteView',
       label: 'Note view: Refresh',
       iconName: 'fas fa-sync',
-      execute: async () => {
+      execute: async (manual = true) => {
         let note = await joplin.workspace.selectedNote();
         if (!note) { return; }
         const tagSettings = await getTagSettings();
         const viewSettings = await getNoteViewSettings();
         const resultSettings = await getResultSettings();
-        const result = await displayResultsInNote(DatabaseManager.getDatabase(), note, tagSettings, viewSettings, resultSettings, true);
+        const result = await displayResultsInNote(DatabaseManager.getDatabase(), note, tagSettings, viewSettings, resultSettings, manual);
         if (result) {
           currentTableColumns = result.tableColumns;
           currentTableDefaultValues = result.tableDefaultValues;

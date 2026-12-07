@@ -45,6 +45,7 @@ test('a personal view still searches across notebooks', async () => {
 });
 test('a published destination keeps its existing body', async () => {
   expect(await refresh('list', 'team', 1)).toBeUndefined();
+  expect(api.views.dialogs.showMessageBox).not.toHaveBeenCalled();
 });
 test('moving the destination during rendering cancels the write', async () => {
   expect(await refresh('list', 'team', 0, true)).toBeUndefined();

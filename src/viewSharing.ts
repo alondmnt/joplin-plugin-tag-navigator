@@ -35,9 +35,3 @@ export async function notebookShare(note: { parent_id?: string, share_id?: strin
   }
   return note.share_id;
 }
-
-/** Check direct publication separately from notebook sharing. */
-export async function destinationShare(note: { is_shared?: number, share_id?: string, parent_id?: string }): Promise<string> {
-  if (note?.is_shared !== 0) throw new ViewScopeError('The note is published or its publication status is unavailable.');
-  return notebookShare(note);
-}

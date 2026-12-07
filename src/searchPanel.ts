@@ -364,7 +364,8 @@ async function processValidatedMessage(
       mode: message.mode || searchParams.mode || 'dnf',
       options: searchParams.options
     });
-    await joplin.commands.execute('itags.refreshNoteView');
+    // Saving a query can refresh a private view, but only an explicit refresh may prompt to publish.
+    await joplin.commands.execute('itags.refreshNoteView', false);
 
     // Re-process the note to update savedQuery status and refresh dropdown
     let updatedNote = await joplin.data.get(['notes', noteId], {

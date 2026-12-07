@@ -7,7 +7,7 @@ import { NoteDatabase } from './db';
 import { processResultsForKanban, buildKanban, sortKanbanItems } from './kanban';
 import { clearObjectReferences, clearApiResponse } from './memory';
 
-import { destinationShare, ViewScopeError } from './viewSharing';
+import { notebookShare, ViewScopeError } from './viewSharing';
 
 export const viewList = ['list', 'table', 'kanban'];
 
@@ -86,6 +86,7 @@ export async function displayInAllNotes(db: NoteDatabase): Promise<{
  * @param tagSettings Configuration for tag formatting
  * @param viewSettings Configuration for note view
  * @param resultSettings Configuration for result settings including default grouping
+ * @param manual Whether the user explicitly requested a refresh of this note
  * @returns Configuration for table columns and default values, or null if no results
  */
 export async function displayResultsInNote(
@@ -97,7 +98,7 @@ export async function displayResultsInNote(
   manual = false
 ): Promise<NoteViewResult | null> {
   try {
-    return await renderNoteView(db, note, tagSettings, viewSettings, resultSettings);
+    return await renderNoteView(db, note, tagSettings, viewSettings, resultSettings, manual);
   } catch (error) {
     if (!(error instanceof ViewScopeError)) throw error;
     if (manual) await joplin.views.dialogs.showMessageBox(error.message);
@@ -111,7 +112,8 @@ async function renderNoteView(
   note: { id: string, body: string },
   tagSettings: TagSettings,
   viewSettings: NoteViewSettings,
-  resultSettings: ResultSettings
+  resultSettings: ResultSettings,
+  manual: boolean
 ): Promise<NoteViewResult | null> {
   if (!note.body) { return null; }
   const savedQuery = loadQuery(note);
@@ -121,9 +123,18 @@ async function renderNoteView(
   const displayColors = viewSettings.noteViewColorTitles;
   const noteViewLocation = viewSettings.noteViewLocation;
 
-  // Run search with sorting options
-  const metadata = await joplin.data.get(['notes', note.id], { fields: ['parent_id', 'share_id', 'is_shared'] });
-  const share = await destinationShare(metadata);
+  const metadata = await joplin.data.get(['notes', note.id], { fields: ['title', 'parent_id', 'share_id', 'is_shared'] });
+  if (metadata?.is_shared === 1 && !manual) return null;
+  if (metadata?.is_shared !== 0 && metadata?.is_shared !== 1) {
+    throw new ViewScopeError('The note’s publication status is unavailable.');
+  }
+  const share = await notebookShare(metadata);
+  if (metadata.is_shared === 1) {
+    const answer = await joplin.views.dialogs.showMessageBox(
+      `“${metadata.title}” is public. Refreshing it may publish text from private notes that match this query. Refresh now?`
+    );
+    if (answer !== 0) return null;
+  }
   const results = await runSearch(db, savedQuery, share);
 
   // Apply filtering and limit
@@ -134,7 +145,7 @@ async function renderNoteView(
   }
 
   if (filteredResults.length === 0) {
-    await writeGeneratedBlock(note, '', noteViewLocation, share);
+    await writeGeneratedBlock(note, '', noteViewLocation, metadata);
     return null;
   }
 
@@ -187,7 +198,7 @@ async function renderNoteView(
   }
   // A source title or paragraph can quote the markers used to locate the saved query or its results.
   const content = resultsString.replace(REGEX.reservedMarker, marker => '&lt;' + marker.slice(1));
-  const updated = await writeGeneratedBlock(note, resultsStart + content + resultsEnd, noteViewLocation, share);
+  const updated = await writeGeneratedBlock(note, resultsStart + content + resultsEnd, noteViewLocation, metadata);
   return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
 
@@ -209,14 +220,20 @@ export function withGeneratedBlock(body: string, block: string, location: string
   return body.slice(0, at) + separator + block + body.slice(at);
 }
 
-/** Persist results only while the body used for rendering is still current. */
-async function writeGeneratedBlock(note: { id: string, body: string }, block: string, location = 'before', expectedShare?: string): Promise<boolean> {
+/** Persist results only while the body and sharing scope used for rendering are still current. */
+async function writeGeneratedBlock(
+  note: { id: string, body: string }, block: string, location = 'before',
+  expectedScope?: { share_id: string, is_shared: number }
+): Promise<boolean> {
   const body = withGeneratedBlock(note.body, block, location);
   if (body === note.body) return (await joplin.workspace.selectedNote())?.id === note.id;
-  const fields = expectedShare === undefined ? ['body'] : ['body', 'parent_id', 'share_id', 'is_shared'];
+  const fields = expectedScope ? ['body', 'parent_id', 'share_id', 'is_shared'] : ['body'];
   const latest = await joplin.data.get(['notes', note.id], { fields });
   if (latest?.body !== note.body) return false;
-  if (expectedShare !== undefined && await destinationShare(latest) !== expectedShare) return false;
+  if (expectedScope) {
+    if (latest.is_shared !== expectedScope.is_shared) return false;
+    if (await notebookShare(latest) !== expectedScope.share_id) return false;
+  }
   await joplin.data.put(['notes', note.id], null, { body });
 
   const selected = await joplin.workspace.selectedNote();
