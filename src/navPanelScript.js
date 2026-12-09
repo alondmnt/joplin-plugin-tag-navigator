@@ -40,8 +40,7 @@ document.addEventListener('click', event => {
       noteButton.classList.add('selectedTab');
       noteArea.style.display = 'block';
       webviewApi.postMessage({
-        name: 'updateSetting',
-        field: 'itags.navPanelScope',
+        name: 'setNavPanelScope',
         value: 'note',
       });
     }
@@ -59,8 +58,7 @@ document.addEventListener('click', event => {
       globalButton.classList.add('selectedTab');
       globalArea.style.display = 'block';
       webviewApi.postMessage({
-        name: 'updateSetting',
-        field: 'itags.navPanelScope',
+        name: 'setNavPanelScope',
         value: 'global',
       });
     }

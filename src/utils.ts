@@ -1,5 +1,11 @@
 import type { TagSettings } from './settings';
 
+/** Encode data for HTML text or quoted HTML attributes. */
+export function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 /** Settings shared by frontmatter and Joplin tag formatting. */
 export type InlineTagSettings = Pick<TagSettings, 'tagRegex' | 'tagPrefix' | 'spaceReplace'>;
 

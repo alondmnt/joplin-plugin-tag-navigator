@@ -14,3 +14,8 @@ export enum ToolbarButtonLocation {
   NoteToolbar = 'noteToolbar',
   EditorToolbar = 'editorToolbar',
 }
+
+export enum MenuItemLocation {
+  Note = 'note',
+  FolderContextMenu = 'folderContextMenu',
+}

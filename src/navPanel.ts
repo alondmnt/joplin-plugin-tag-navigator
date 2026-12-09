@@ -1,6 +1,7 @@
 import joplin from 'api';
 import { parseTagsLines, parseTagsFromFrontMatter } from './parser';
 import { getTagSettings } from './settings';
+import { escapeHtml } from './utils';
 import { DatabaseManager } from './db';
 
 let navScriptsAdded = false;
@@ -21,6 +22,13 @@ export interface TagLine {
   lines: number[];
   count: number;
   index: number;
+}
+
+/** Persist the tab selected by the navigation panel. */
+export async function setNavPanelScope(value: unknown): Promise<void> {
+  if (value === 'global' || value === 'note') {
+    await joplin.settings.setValue('itags.navPanelScope', value);
+  }
 }
 
 export async function getNavTagLines(body: string): Promise<[TagLine[], TagCount]> {
@@ -70,8 +78,8 @@ export async function updateNavPanel(panel: string, tagsLines: TagLine[], tagCou
       indexText = `<span>(${tag.index+1}/${tag.count})</span>`;
     }
     return `
-      <a class="itags-nav-noteTag" href="#" data-tag="${tag.tag}" data-line="${tag.lines[tag.index]}">
-      ${displayTag} ${indexText}
+      <a class="itags-nav-noteTag" href="#" data-tag="${escapeHtml(tag.tag)}" data-line="${tag.lines[tag.index]}">
+      ${escapeHtml(displayTag)} ${indexText}
       </a><br/>
     `;
   }).join('');
@@ -117,9 +125,9 @@ export async function updateNavPanel(panel: string, tagsLines: TagLine[], tagCou
 }
 
 function buildTagTree(tagCount: TagCount): TagNode {
-  const root: TagNode = { count: 0, children: {} };
+  const root: TagNode = { count: 0, children: Object.create(null) };
 
-  for (const tag in tagCount) {
+  for (const tag of Object.keys(tagCount)) {
     if (tagCount[tag] === 0) continue; // Ignore tags with count 0
 
     const parts = tag.split('/');
@@ -129,7 +137,7 @@ function buildTagTree(tagCount: TagCount): TagNode {
       if (!current.children[part]) {
         current.children[part] = {
           count: 0,
-          children: {}
+          children: Object.create(null)
         };
       }
       if (index === parts.length - 1) {
@@ -175,9 +183,9 @@ function buildTreeHTML(
     const detailsStyle = `style="padding-left: ${level > 0 ? 18 : 5}px;"`;
 
     if (Object.keys(children).length > 0) {
-      html += `<details ${detailsStyle}><summary><a href="#" class="itags-nav-globalTag" data-tag="${fullTag}" style="padding-left: 0px;">${tagName} <span>(${count})</span></a></summary>${buildTreeHTML(children, fullTag, sortBy, hidePrefix, tagPrefix, level + 1)}</details>`;
+      html += `<details ${detailsStyle}><summary><a href="#" class="itags-nav-globalTag" data-tag="${escapeHtml(fullTag)}" style="padding-left: 0px;">${escapeHtml(tagName)} <span>(${count})</span></a></summary>${buildTreeHTML(children, fullTag, sortBy, hidePrefix, tagPrefix, level + 1)}</details>`;
     } else {
-      html += `<a href="#" class="itags-nav-globalTag" data-tag="${fullTag}" ${indentStyle}>${tagName} <span>(${count})</span></a><br/>`;
+      html += `<a href="#" class="itags-nav-globalTag" data-tag="${escapeHtml(fullTag)}" ${indentStyle}>${escapeHtml(tagName)} <span>(${count})</span></a><br/>`;
     }
   });
 

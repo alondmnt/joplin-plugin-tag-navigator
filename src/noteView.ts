@@ -1,5 +1,5 @@
 import joplin from 'api';
-import { getTagSettings, TagSettings, resultsEnd, resultsStart, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
+import { getTagSettings, TagSettings, queryStart, queryEnd, resultsStart, resultsEnd, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
 import { escapeRegex } from './utils';
 import { formatFrontMatter, loadQuery, QueryRecord, REGEX as REGEX_SEARCH } from './searchPanel';
 import { GroupedResult, runSearch, normalizeIndentation, sortResults } from './search';
@@ -7,12 +7,13 @@ import { NoteDatabase } from './db';
 import { processResultsForKanban, buildKanban, sortKanbanItems } from './kanban';
 import { clearObjectReferences, clearApiResponse } from './memory';
 
+import { notebookShare, ViewScopeError } from './viewSharing';
+
 export const viewList = ['list', 'table', 'kanban'];
 
 const REGEX = {
   query: REGEX_SEARCH.findQuery,
-  results: new RegExp(`${resultsStart}.*${resultsEnd}`, 's'),
-  resultsWithWhitespace: new RegExp(`[\n\s]*${resultsStart}.*${resultsEnd}`, 's'),
+  reservedMarker: new RegExp([queryStart, queryEnd, resultsStart, resultsEnd].map(escapeRegex).join('|'), 'g'),
   quotedText: /"([^"]+)"/g,
   heading: /^(#{1,6})\s+(.*)$/gm,
 };
@@ -22,6 +23,12 @@ const REGEX = {
  */
 interface TableResult extends GroupedResult {
   columns: { [key: string]: string };
+}
+
+interface NoteViewResult {
+  tableColumns: string[];
+  tableDefaultValues: Record<string, string>;
+  tableColumnSeparators: Record<string, TagSeparatorType>;
 }
 
 interface TagViewInfo {
@@ -79,6 +86,7 @@ export async function displayInAllNotes(db: NoteDatabase): Promise<{
  * @param tagSettings Configuration for tag formatting
  * @param viewSettings Configuration for note view
  * @param resultSettings Configuration for result settings including default grouping
+ * @param manual Whether the user explicitly requested a refresh of this note
  * @returns Configuration for table columns and default values, or null if no results
  */
 export async function displayResultsInNote(
@@ -86,8 +94,27 @@ export async function displayResultsInNote(
   note: { id: string, body: string }, 
   tagSettings: TagSettings,
   viewSettings: NoteViewSettings,
-  resultSettings: ResultSettings
-): Promise<{ tableColumns: string[], tableDefaultValues: { [key: string]: string }, tableColumnSeparators: { [key: string]: TagSeparatorType } } | null> {
+  resultSettings: ResultSettings,
+  manual = false
+): Promise<NoteViewResult | null> {
+  try {
+    return await renderNoteView(db, note, tagSettings, viewSettings, resultSettings, manual);
+  } catch (error) {
+    if (!(error instanceof ViewScopeError)) throw error;
+    if (manual) await joplin.views.dialogs.showMessageBox(error.message);
+    return null;
+  }
+}
+
+/** Materialise a saved query using the destination's current sharing scope. */
+async function renderNoteView(
+  db: NoteDatabase,
+  note: { id: string, body: string },
+  tagSettings: TagSettings,
+  viewSettings: NoteViewSettings,
+  resultSettings: ResultSettings,
+  manual: boolean
+): Promise<NoteViewResult | null> {
   if (!note.body) { return null; }
   const savedQuery = loadQuery(note);
   if (!savedQuery) { return null; }
@@ -96,8 +123,19 @@ export async function displayResultsInNote(
   const displayColors = viewSettings.noteViewColorTitles;
   const noteViewLocation = viewSettings.noteViewLocation;
 
-  // Run search with sorting options
-  const results = await runSearch(db, savedQuery);
+  const metadata = await joplin.data.get(['notes', note.id], { fields: ['title', 'parent_id', 'share_id', 'is_shared'] });
+  if (metadata?.is_shared === 1 && !manual) return null;
+  if (metadata?.is_shared !== 0 && metadata?.is_shared !== 1) {
+    throw new ViewScopeError('The note’s publication status is unavailable.');
+  }
+  const share = await notebookShare(metadata);
+  if (metadata.is_shared === 1) {
+    const answer = await joplin.views.dialogs.showMessageBox(
+      `“${metadata.title}” is public. Refreshing it may publish text from private notes that match this query. Refresh now?`
+    );
+    if (answer !== 0) return null;
+  }
+  const results = await runSearch(db, savedQuery, share);
 
   // Apply filtering and limit
   const highlight = savedQuery.displayInNote !== 'kanban';
@@ -107,11 +145,11 @@ export async function displayResultsInNote(
   }
 
   if (filteredResults.length === 0) {
-    await removeResults(note);
+    await writeGeneratedBlock(note, '', noteViewLocation, metadata);
     return null;
   }
 
-  let resultsString = resultsStart;
+  let resultsString = '';
   let tableColumns: string[] = [];
   let tableString = '';
   let tableDefaultValues: { [key: string]: string } = {};
@@ -158,76 +196,61 @@ export async function displayResultsInNote(
 
     resultsString += await buildKanban(sortedKanbanResults, tagSettings, viewSettings);
   }
-  resultsString += resultsEnd;
-
-  // Update the note
-  let newBody = note.body;
-  if (REGEX.results.test(note.body)) {
-    newBody = newBody.replace(REGEX.results, resultsString);
-  } else {
-    const queryMatch = REGEX.query.exec(newBody);
-    if (queryMatch) {
-      const insertPosition = noteViewLocation === 'before' 
-        ? queryMatch.index 
-        : queryMatch.index + queryMatch[0].length;
-
-      // Add newline before results if needed
-      const needsNewlineBefore = insertPosition > 0 && newBody[insertPosition - 1] !== '\n';
-
-      newBody = newBody.slice(0, insertPosition) + 
-                (needsNewlineBefore ? '\n\n' : '') +
-                resultsString +
-                newBody.slice(insertPosition);
-    } else {
-      // Ensure there's a newline before appending if the note doesn't end with one
-      if (newBody && !newBody.endsWith('\n')) {
-        newBody += '\n';
-      }
-      newBody += resultsString + '\n';
-    }
-  }
-  let currentNote = await joplin.workspace.selectedNote();
-  if (newBody !== note.body) {
-    await joplin.data.put(['notes', note.id], null, { body: newBody });
-    if (!currentNote) { return null; }
-    if (currentNote.id === note.id) {
-      try {
-        await joplin.commands.execute('editor.setText', newBody);
-      } catch (error) {
-        console.debug('itags.displayResultsInNote: error', error);
-      }
-    }
-  }
-  if (!currentNote) { return null; }
-  const updatedCurrentNote = currentNote.id === note.id;
-  currentNote = clearObjectReferences(currentNote);
-
-  if (updatedCurrentNote) {
-    return { tableColumns, tableDefaultValues, tableColumnSeparators };
-  } else {
-    return null;
-  }
+  // A source title or paragraph can quote the markers used to locate the saved query or its results.
+  const content = resultsString.replace(REGEX.reservedMarker, marker => '&lt;' + marker.slice(1));
+  const updated = await writeGeneratedBlock(note, resultsStart + content + resultsEnd, noteViewLocation, metadata);
+  return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
 
-/**
- * Removes search results section from a note
- * @param note The note to remove results from
- */
-export async function removeResults(note: { id: string, body: string }): Promise<void> {
-  if (REGEX.resultsWithWhitespace.test(note.body)) {
-    const newBody = note.body.replace(REGEX.resultsWithWhitespace, '');
-    await joplin.data.put(['notes', note.id], null, { body: newBody });
-    let currentNote = await joplin.workspace.selectedNote();
-    if (!currentNote) { return; }
-    if (currentNote.id === note.id) {
-      try {
-        await joplin.commands.execute('editor.setText', newBody);
-      } catch (error) {
-        console.debug('itags.removeResults: error', error);
-      }
+/** Replace a single complete generated block, leaving surrounding text byte-for-byte intact. */
+export function withGeneratedBlock(body: string, block: string, location: string): string {
+  const start = body.indexOf(resultsStart);
+  const end = body.indexOf(resultsEnd);
+  if (start >= 0 || end >= 0) {
+    if (start < 0 || end < start || start !== body.lastIndexOf(resultsStart) || end !== body.lastIndexOf(resultsEnd)) {
+      return body;
     }
-    currentNote = clearObjectReferences(currentNote);
+    return body.slice(0, start) + block + body.slice(end + resultsEnd.length);
   }
+  if (!block) return body;
+  const query = REGEX.query.exec(body);
+  if (!query) return body;
+  const at = location === 'before' ? query.index : query.index + query[0].length;
+  const separator = at > 0 && body[at - 1] !== '\n' ? '\n\n' : '';
+  return body.slice(0, at) + separator + block + body.slice(at);
+}
+
+/** Persist results only while the body and sharing scope used for rendering are still current. */
+async function writeGeneratedBlock(
+  note: { id: string, body: string }, block: string, location = 'before',
+  expectedScope?: { share_id: string, is_shared: number }
+): Promise<boolean> {
+  const body = withGeneratedBlock(note.body, block, location);
+  if (body === note.body) return (await joplin.workspace.selectedNote())?.id === note.id;
+  const fields = expectedScope ? ['body', 'parent_id', 'share_id', 'is_shared'] : ['body'];
+  const latest = await joplin.data.get(['notes', note.id], { fields });
+  if (latest?.body !== note.body) return false;
+  if (expectedScope) {
+    if (latest.is_shared !== expectedScope.is_shared) return false;
+    if (await notebookShare(latest) !== expectedScope.share_id) return false;
+  }
+  await joplin.data.put(['notes', note.id], null, { body });
+
+  const selected = await joplin.workspace.selectedNote();
+  if (selected?.id !== note.id) return false;
+  if (selected.body === note.body || selected.body === body) {
+    try {
+      await joplin.commands.execute('editor.setText', body);
+    } catch (error) {
+      console.debug('itags.writeGeneratedBlock: editor unavailable', error);
+    }
+  }
+  return true;
+}
+
+/** Remove generated results without touching user text outside the markers. */
+export async function removeResults(note: { id: string, body: string }): Promise<void> {
+  if (note.body.includes(resultsStart)) await writeGeneratedBlock(note, '');
 }
 
 /**
@@ -385,10 +408,10 @@ async function processResultsForTable(
   { [key: string]: string },
   { [key: string]: TagSeparatorType }
 ]> {
-  const columnCount: { [key: string]: number } = {};
-  const valueCount: { [key: string]: { [key: string]: number } } = {};
-  const separatorCount: { [key: string]: { nested: number, keyvalue: number } } = {};
-  const mostCommonValue: { [key: string]: string } = {};
+  const columnCount: { [key: string]: number } = Object.create(null);
+  const valueCount: { [key: string]: { [key: string]: number } } = Object.create(null);
+  const separatorCount: { [key: string]: { nested: number, keyvalue: number } } = Object.create(null);
+  const mostCommonValue: { [key: string]: string } = Object.create(null);
 
   // Process tags for each result
   let tableResults = await Promise.all(filteredResults.map(async result => {
@@ -415,7 +438,7 @@ async function processResultsForTable(
           parent = info;
         }
         if (!valueCount[parent.tag]) {
-          valueCount[parent.tag] = {};
+          valueCount[parent.tag] = Object.create(null);
         }
         if (!separatorCount[parent.tag]) {
           separatorCount[parent.tag] = { nested: 0, keyvalue: 0 };
@@ -450,7 +473,7 @@ async function processResultsForTable(
   }
 
   // Determine the most common separator for each column
-  const columnSeparator: { [key: string]: TagSeparatorType } = {};
+  const columnSeparator: { [key: string]: TagSeparatorType } = Object.create(null);
   for (const key in separatorCount) {
     columnSeparator[key] = separatorCount[key].nested >= separatorCount[key].keyvalue ? 'nested' : 'keyvalue';
   }
@@ -538,7 +561,7 @@ async function processResultForTable(
         acc[parent.tag] = info.tag;
       }
       return acc;
-    }, {} as {[key: string]: string});
+    }, Object.create(null) as {[key: string]: string});
 
   return [tableResult, tagInfo];
 }
