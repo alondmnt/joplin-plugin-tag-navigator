@@ -1,4 +1,5 @@
-# Unreleased
+# [v2.13.1](https://github.com/alondmnt/joplin-plugin-tag-navigator/releases/tag/v2.13.1)
+*Released on 2026-12-11*
 
 - fixed: a list, table or kanban in a shared notebook could include paragraphs from private notes. It now only includes results from the same share
     - directly published notes keep their last generated results until you manually refresh and confirm
@@ -10,7 +11,7 @@
 - fixed: the navigation panel displays quotes, ampersands and angle brackets in tag names, and handles nested tags such as `#js/constructor`
 - improved: indexing notes with many front matter fields uses less memory. Tags from the same front matter block now share one set of line numbers
 
-**Full Changelog**: https://github.com/alondmnt/joplin-plugin-tag-navigator/compare/v2.13.0...codex/security-review-fixes
+**Full Changelog**: https://github.com/alondmnt/joplin-plugin-tag-navigator/compare/v2.13.0...v2.13.1
 
 ---
 

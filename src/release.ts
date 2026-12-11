@@ -1,7 +1,8 @@
 export const RELEASE_NOTES = {
-    version: "v2.13.0",
-    notes: `- added: 'Tag conversion exclusion regex' - exclude tags from conversion and tracking
-- added: 'Expand tags during conversion' - control inferred parents and bare value keys
-- fixed: Created / Modified sorting and cursor position when replacing date tags
-- fixed: tag conversion prefixes, duplicates and tracking cleanup
+    version: "v2.13.1",
+    notes: `- fixed: generated views in shared notebooks only include results from the same share
+- fixed: notes published by link keep their results until you choose 'Note view: Refresh' and confirm
+- fixed: refreshing a view preserves text around the results and skips the update if it detects an edit
+- fixed: heading links in search results open in the source note
+- improved: notes with many front matter fields use less memory during indexing
 `};
