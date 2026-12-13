@@ -1,5 +1,5 @@
 # [v2.13.1](https://github.com/alondmnt/joplin-plugin-tag-navigator/releases/tag/v2.13.1)
-*Released on 2026-12-11*
+*Released on 2026-12-13*
 
 - fixed: a list, table or kanban in a shared notebook could include paragraphs from private notes. It now only includes results from the same share
     - directly published notes keep their last generated results until you manually refresh and confirm
