@@ -72,6 +72,17 @@ export interface GroupedResult extends SortableItem {
 }
 
 /** Cached regex patterns */
+// Keep the identity of the index entry used for a shared result, without serializing it.
+const resultIndexes = new WeakMap<GroupedResult, NoteDatabase['notes'][string]>();
+
+export function assertResultIndex(result: GroupedResult, db: NoteDatabase): void {
+  const index = resultIndexes.get(result);
+  if (index && (db.notes[result.externalId] !== index ||
+      db.getNoteUpdatedTime(result.externalId) !== result.updatedTime)) {
+    throw new ViewScopeError('The source note changed. Refresh the index before updating this view.');
+  }
+}
+
 export const REGEX = {
   leadingWhitespace: /^(\s*)/,
   codeBlockStart: /^\s*```/,
@@ -95,7 +106,8 @@ export async function runSearch(
   const resultSettings = await getResultSettings();
   const groupingMode = params.options?.resultGrouping || resultSettings.resultGrouping;
   const mode = params.mode || 'dnf';
-  const queryResults = await getQueryResults(db, query, currentNote, mode);
+  // Query matching and colour/index capture must run in one synchronous turn.
+  const queryResults = getQueryResults(db, query, currentNote, settings, mode);
   let groupedResults = await processQueryResults(
     db,
     queryResults,
@@ -124,12 +136,13 @@ export async function runSearch(
  * @param mode Query interpretation mode ('dnf' or 'cnf')
  * @returns Dictionary of note IDs to sets of line numbers
  */
-async function getQueryResults(
+function getQueryResults(
   db: NoteDatabase,
   query: Query[][],
   currentNote: { id?: string },
+  tagSettings: TagSettings,
   mode: 'dnf' | 'cnf' = 'dnf'
-): Promise<ResultSet> {
+): ResultSet {
   const combineWithinGroup = mode === 'cnf' ? unionResults : intersectResults;
   const combineBetweenGroups = mode === 'cnf' ? intersectResults : unionResults;
 
@@ -159,7 +172,6 @@ async function getQueryResults(
         }
 
       } else if (queryPart.minValue || queryPart.maxValue) {
-        const tagSettings = await getTagSettings();
         const minValue = queryPart.minValue ?
           parseDateTag(queryPart.minValue.toLowerCase(), tagSettings) : null;
         const maxValue = queryPart.maxValue ?
@@ -344,7 +356,7 @@ async function processQueryResults(
         continue;
       }
 
-      pendingResults.push({
+      const pending: GroupedResult = {
         externalId,
         lineNumbers: [lines],
         text: [],
@@ -352,7 +364,12 @@ async function processQueryResults(
         color: color,
         title: '',
         tags: [], // Will be populated after grouping
-      });
+      };
+      if (sourceShare) {
+        pending.updatedTime = db.getNoteUpdatedTime(externalId);
+        resultIndexes.set(pending, note);
+      }
+      pendingResults.push(pending);
     }
 
     // Clear map and lineNumbers array to prevent memory leaks
@@ -377,7 +394,7 @@ async function processQueryResults(
         continue;
       }
       for (let i = 0; i < result.text.length; i++) {
-        flattened.push({
+        const flattenedResult: GroupedResult = {
           externalId: result.externalId,
           title: result.title,
           notebook: result.notebook,
@@ -394,7 +411,10 @@ async function processQueryResults(
           htmlExpanded: result.htmlExpanded ? [result.htmlExpanded[i]] : undefined,
           expandLevels: result.expandLevels ? [result.expandLevels[i]] : undefined,
           lineNumbersExpanded: result.lineNumbersExpanded ? [result.lineNumbersExpanded[i]] : undefined,
-        });
+        };
+        const index = resultIndexes.get(result);
+        if (index) resultIndexes.set(flattenedResult, index);
+        flattened.push(flattenedResult);
       }
       // Clear original multi-section container arrays after extraction
       clearObjectReferences(result);
@@ -429,7 +449,8 @@ async function getTextAndTitleByGroup(
   if (sourceShare) {
     if (await notebookShare(note) !== sourceShare) return null;
     // Grouping uses indexed tags and line numbers as well as the live body.
-    if (note.updated_time !== db.getNoteUpdatedTime(result.externalId)) {
+    assertResultIndex(result, db);
+    if (note.updated_time !== result.updatedTime) {
       throw new ViewScopeError('The source note changed. Refresh the index before updating this view.');
     }
   }
@@ -471,6 +492,9 @@ async function getTextAndTitleByGroup(
   result.lineNumbers = groupedLines;
   
   // Extract unique tags per group
+  if (sourceShare) {
+    assertResultIndex(result, db);
+  }
   result.tags = extractTagsPerGroup(groupedLines, db, result.externalId, tagSettings);
   result.title = note.title;
   result.notebook = notebook;
