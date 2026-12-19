@@ -1,4 +1,6 @@
-import { loadQuery } from '../src/searchPanel';
+import api from './__mocks__/api';
+import { validatePanelMessage } from '../src/validation';
+import { loadQuery, saveQuery } from '../src/searchPanel';
 import { queryStart, queryEnd } from '../src/settings';
 import { isFilterRegexSafe } from '../src/utils';
 
@@ -26,3 +28,27 @@ test.each(['(a+)+$', '(a|aa)*$', '(a?){100}', 'a+a+a+$', '(a)\\1', '(?=a)'])(
 test.each(['word', 'foo.*bar', '\\d+', '^foo|bar$'])(
   'allows simple filter %s', pattern => expect(isFilterRegexSafe(pattern)).toBe(true)
 );
+
+test('interactive query accepted by validator can be saved and reopened', async () => {
+  const query = [Array.from({length: 100}, (_, i) => ({ tag: '#project-' + String(i).padStart(3,'0') + 'x'.repeat(30), negated: false }))];
+  const message = validatePanelMessage({ name: 'saveQuery', query: JSON.stringify(query), filter: 'note' });
+  const note = { id: 'view', body: 'notes here' };
+  api.workspace.selectedNote.mockResolvedValue(note);
+  const body = await saveQuery({ query: message.query, filter: message.filter, displayInNote: 'table', mode: 'dnf' });
+  expect(body.length).toBeGreaterThan(10000);
+  expect(api.data.put).toHaveBeenCalledWith(['notes','view'], null, {body});
+  expect(loadQuery({body}).displayInNote).toBe('table');
+  expect(loadQuery({body}).query).toEqual(query);
+});
+
+test('compact query size is still bounded even inside a valid envelope', async () => {
+  const query = [Array.from({length: 70}, (_, i) => ({ tag: '#' + i + 'x'.repeat(150), negated: false }))];
+  expect(load(query).displayInNote).toBe('false');
+  api.data.put.mockClear();
+  api.workspace.selectedNote.mockResolvedValue({ id: 'view', body: 'notes here' });
+  await expect(saveQuery({ query, filter: '', displayInNote: 'table' })).rejects.toThrow('maximum length');
+  expect(api.data.put).not.toHaveBeenCalled();
+});
+test('oversized saved record envelope is disabled', () => {
+  expect(loadQuery({body: queryStart + ' '.repeat(65537) + queryEnd}).displayInNote).toBe('false');
+});
