@@ -433,6 +433,8 @@ test('highlighted coloured checkbox maps and toggles the task', async () => {
 
 test.each([
   '<input type="checkbox" class="task-list-item-checkbox">task',
+  '<input type="checkbox" class="task-list-item-&#99;heckbox">task',
+  '```html\n<textarea>\n```\n\n<input type="checkbox" class="task-list-item-checkbox">task',
   '<span class="task-list-item-checkbox" data-line-number="2">fake</span>',
   '<span class="itags-search-checkbox xitOpen" data-line-number="2"></span>task',
 ])('raw task controls cannot claim genuine task mappings: %s', async (raw) => {
@@ -440,7 +442,7 @@ test.each([
   try {
     const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-task-lists'), {enabled:true});
     const text = raw + '\n\n- [ ] task';
-    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[[10,11,12]]})]);
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[text.split('\n').map((_, i) => i + 10)]})]);
     const post = jest.fn();
     panel.window.webviewApi.postMessage = post;
     for (const control of area.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox')) {

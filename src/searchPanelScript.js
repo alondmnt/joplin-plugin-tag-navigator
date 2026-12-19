@@ -1684,12 +1684,18 @@ function addLineNumberToCheckboxes(entryEl, text) {
         control.removeAttribute('data-line-number');
         mappedCheckboxes.delete(control);
     }
-    // A section containing note-authored checkbox markup is ambiguous: a raw
-    // control could consume a genuine task's line. Parse into inert template
-    // contents (never attach to the DOM) and fail closed just for this section.
-    const source = document.createElement('template');
-    source.innerHTML = text;
-    if (source.content.querySelector('.task-list-item-checkbox, .itags-search-checkbox')) {
+    if (!controls.length) return;
+    // A raw control can consume a genuine task's line. Check reserved class
+    // names in the source itself, decoding character references in isolation.
+    // Parsing the entire Markdown as HTML is unsafe here: fenced examples of
+    // raw-text elements can hide later markup from that parser.
+    // This is deliberately conservative, including literal class examples.
+    const decoder = document.createElement('textarea');
+    const decodedSource = text.replace(/&(?:#[xX][0-9a-fA-F]+;?|#\d+;?|[a-zA-Z][a-zA-Z0-9]+;?)/g, entity => {
+        decoder.innerHTML = entity; // only a character reference, never markup
+        return decoder.value;
+    });
+    if (/task-list-item-checkbox|itags-search-checkbox/i.test(decodedSource)) {
         for (const control of controls) {
             if (control.matches('input')) control.disabled = true;
         }
