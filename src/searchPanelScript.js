@@ -202,8 +202,9 @@ const SANITIZE_CONFIG = {
         'blockquote'
     ],
     ALLOWED_ATTR: [
-        'class', 'href', 'title', 'type', 'checked', 'disabled', 'color', 'style'
+        'class', 'href', 'title', 'type', 'checked', 'disabled', 'color'
     ],
+    FORBID_ATTR: ['style'],
     ALLOW_DATA_ATTR: true,
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
 };
@@ -1227,6 +1228,7 @@ function createClickHandler(result, index, plainText) {
 
         if (event.target.matches('.task-list-item-checkbox')) {
             const line = parseInt(event.target.getAttribute('data-line-number'));
+            if (!Number.isInteger(line) || !Number.isInteger(getFileLine(line)) || !getText().split('\n')[line]) return;
             webviewApi.postMessage({
                 name: 'setCheckBox',
                 externalId: result.externalId,
@@ -1237,6 +1239,7 @@ function createClickHandler(result, index, plainText) {
             });
         } else if (event.target.matches('.itags-search-checkbox')) {
             const line = parseInt(event.target.getAttribute('data-line-number'));
+            if (!Number.isInteger(line) || !Number.isInteger(getFileLine(line)) || !getText().split('\n')[line]) return;
             webviewApi.postMessage({
                 name: 'setCheckBox',
                 externalId: result.externalId,
@@ -1680,29 +1683,21 @@ function addLineNumberToCheckboxes(entryEl, text) {
         .replace(/(?<!\w)_(.*?)_(?!\w)/g, '$1')  // strip italic
         .replace(/~~(.*?)~~/g, '$1')  // strip strikethrough
         .split('\n');
-    let lineNumber = 0;
-    let checkboxes = entryEl.querySelectorAll('input[type="checkbox"]');
-
-    checkboxes.forEach(checkbox => {
-        // Increment line number until the next checkbox is reached in the text content
-        while (lineNumber < textContent.length && !textContent[lineNumber].includes(checkbox.nextSibling.textContent.trim())) {
-            lineNumber++;
-        }
-        // Set the data-line-number attribute to the calculated line number
-        checkbox.setAttribute('data-line-number', lineNumber);
-    });
-
-    // Custom coloured checkboxes
-    checkboxes = entryEl.querySelectorAll('.itags-search-checkbox');
-    lineNumber = 0;
-    checkboxes.forEach(checkbox => {
-        // Increment line number until the next checkbox is reached in the text content
-        while (lineNumber < textContent.length && !textContent[lineNumber].includes(checkbox.nextSibling.textContent.trim())) {
-            lineNumber++;
-        }
-        // Set the data-line-number attribute to the calculated line number
-        checkbox.setAttribute('data-line-number', lineNumber);
-    });
+    // Only task-list controls should receive editable line mappings. A raw or
+    // malformed control must not abort rendering or consume another task's line.
+    for (const selector of ['input.task-list-item-checkbox[type="checkbox"]', '.itags-search-checkbox']) {
+        let lineNumber = 0;
+        entryEl.querySelectorAll(selector).forEach(checkbox => {
+            checkbox.removeAttribute('data-line-number');
+            const label = checkbox.nextSibling?.textContent?.trim();
+            if (!label) return;
+            let match = lineNumber;
+            while (match < textContent.length && !textContent[match].includes(label)) match++;
+            if (match === textContent.length) return;
+            checkbox.setAttribute('data-line-number', match);
+            lineNumber = match + 1;
+        });
+    }
 }
 
 function getCheckboxState(checkbox) {

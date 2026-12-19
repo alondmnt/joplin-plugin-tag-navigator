@@ -364,3 +364,24 @@ test('plain-text clicks use the source line, including in expanded context', asy
   expect(post).toHaveBeenCalledWith(expected);
   panel.window.close();
 });
+
+test('malformed raw checkbox cannot abort result rendering', async () => {
+  const panel = await loadPanel();
+  try {
+    const area = panel.render('heading', [makeResult({
+      text: ['plain text'], html: ['<input type="checkbox" class="task-list-item-checkbox">'],
+    }), makeResult({title: 'Still visible', externalId: 'b'.repeat(32)})]);
+    expect(area.textContent).toContain('Still visible');
+    expect(area.querySelector('input.task-list-item-checkbox').hasAttribute('data-line-number')).toBe(false);
+  } finally { panel.window.close(); }
+});
+
+test('note content cannot supply inline styles to the result webview', async () => {
+  const panel = await loadPanel();
+  try {
+    const area = panel.render('heading', [makeResult({
+      text: ['styled'], html: ['<span class="note-content" style="background-image:url(https://example.invalid/a)">styled</span>'],
+    })]);
+    expect(area.querySelector('.note-content').hasAttribute('style')).toBe(false);
+  } finally { panel.window.close(); }
+});
