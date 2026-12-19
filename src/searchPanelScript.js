@@ -202,8 +202,9 @@ const SANITIZE_CONFIG = {
         'blockquote'
     ],
     ALLOWED_ATTR: [
-        'class', 'href', 'title', 'type', 'checked', 'disabled', 'color', 'style'
+        'class', 'href', 'title', 'type', 'checked', 'disabled', 'color'
     ],
+    FORBID_ATTR: ['style'],
     ALLOW_DATA_ATTR: true,
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
 };
@@ -1219,7 +1220,9 @@ function createClickHandler(result, index, plainText) {
         };
 
         if (event.target.matches('.task-list-item-checkbox')) {
+            if (!mappedCheckboxes.has(event.target)) return;
             const line = parseInt(event.target.getAttribute('data-line-number'));
+            if (!Number.isInteger(line) || !Number.isInteger(getFileLine(line)) || !getText().split('\n')[line]) return;
             webviewApi.postMessage({
                 name: 'setCheckBox',
                 externalId: result.externalId,
@@ -1229,7 +1232,9 @@ function createClickHandler(result, index, plainText) {
                 target: event.target.checked ? 'x' : ' ',
             });
         } else if (event.target.matches('.itags-search-checkbox')) {
+            if (!mappedCheckboxes.has(event.target)) return;
             const line = parseInt(event.target.getAttribute('data-line-number'));
+            if (!Number.isInteger(line) || !Number.isInteger(getFileLine(line)) || !getText().split('\n')[line]) return;
             webviewApi.postMessage({
                 name: 'setCheckBox',
                 externalId: result.externalId,
@@ -1283,7 +1288,7 @@ function createContextMenuHandler(result, index) {
         if (event.target.matches('.itags-search-renderedTag')) {
             createContextMenu(event, result, index, undefined, expandLevel);
         }
-        if (event.target.matches('.itags-search-checkbox')) {
+        if (event.target.matches('.itags-search-checkbox') && mappedCheckboxes.has(event.target)) {
             createContextMenu(event, result, index, ['checkboxState'], expandLevel);
         }
     };
@@ -1662,7 +1667,33 @@ function sendClearQuery() {
     });
 }
 
+// Only controls mapped by this renderer may issue task actions. A note can
+// supply the same class names and data attributes, so DOM attributes alone
+// are not authority.
+const mappedCheckboxes = new WeakSet();
 function addLineNumberToCheckboxes(entryEl, text) {
+    const controls = entryEl.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox');
+    for (const control of controls) {
+        control.removeAttribute('data-line-number');
+        mappedCheckboxes.delete(control);
+    }
+    if (!controls.length) return;
+    // A raw control can consume a genuine task's line. Check reserved class
+    // names in the source itself, decoding character references in isolation.
+    // Parsing the entire Markdown as HTML is unsafe here: fenced examples of
+    // raw-text elements can hide later markup from that parser.
+    // This is deliberately conservative, including literal class examples.
+    const decoder = document.createElement('textarea');
+    const decodedSource = text.replace(/&(?:#[xX][0-9a-fA-F]+;?|#\d+;?|[a-zA-Z][a-zA-Z0-9]+;?)/g, entity => {
+        decoder.innerHTML = entity; // only a character reference, never markup
+        return decoder.value;
+    });
+    if (/task-list-item-checkbox|itags-search-checkbox/i.test(decodedSource)) {
+        for (const control of controls) {
+            if (control.matches('input')) control.disabled = true;
+        }
+        return;
+    }
     const textContent = text
         .replace(/\[([^\]]+)\]\(.*?\)/g, '$1')  // strip links
         .replace(/\[\[([^\]]+)\]\]/g, '$1')  // strip wikilinks
@@ -1673,29 +1704,33 @@ function addLineNumberToCheckboxes(entryEl, text) {
         .replace(/(?<!\w)_(.*?)_(?!\w)/g, '$1')  // strip italic
         .replace(/~~(.*?)~~/g, '$1')  // strip strikethrough
         .split('\n');
-    let lineNumber = 0;
-    let checkboxes = entryEl.querySelectorAll('input[type="checkbox"]');
-
-    checkboxes.forEach(checkbox => {
-        // Increment line number until the next checkbox is reached in the text content
-        while (lineNumber < textContent.length && !textContent[lineNumber].includes(checkbox.nextSibling.textContent.trim())) {
-            lineNumber++;
-        }
-        // Set the data-line-number attribute to the calculated line number
-        checkbox.setAttribute('data-line-number', lineNumber);
-    });
-
-    // Custom coloured checkboxes
-    checkboxes = entryEl.querySelectorAll('.itags-search-checkbox');
-    lineNumber = 0;
-    checkboxes.forEach(checkbox => {
-        // Increment line number until the next checkbox is reached in the text content
-        while (lineNumber < textContent.length && !textContent[lineNumber].includes(checkbox.nextSibling.textContent.trim())) {
-            lineNumber++;
-        }
-        // Set the data-line-number attribute to the calculated line number
-        checkbox.setAttribute('data-line-number', lineNumber);
-    });
+    // Only task-list controls should receive editable line mappings. A raw or
+    // malformed control must not abort rendering or consume another task's line.
+    for (const selector of ['input.task-list-item-checkbox[type="checkbox"]', '.itags-search-checkbox']) {
+        let lineNumber = 0;
+        entryEl.querySelectorAll(selector).forEach(checkbox => {
+            checkbox.removeAttribute('data-line-number');
+            // Markdown-it inserts a whitespace text node before formatted labels
+            // (e.g. bold or links). Walk past whitespace, not past the task.
+            let sibling = checkbox.nextSibling;
+            while (sibling && !sibling.textContent?.trim()) sibling = sibling.nextSibling;
+            const label = sibling?.textContent?.trim() || '';
+            const emptyColourTask = selector === '.itags-search-checkbox' &&
+                checkbox.nextSibling?.nodeType === Node.ELEMENT_NODE &&
+                !checkbox.nextSibling.textContent.trim();
+            if (!label && !emptyColourTask) return;
+            let match = lineNumber;
+            while (match < textContent.length) {
+                const task = textContent[match].match(/^\s*- \[([ xX@?!~])\]\s*(.*)$/);
+                if (task && (label ? task[2].includes(label) : task[2].trim() === '')) break;
+                match++;
+            }
+            if (match === textContent.length) return;
+            checkbox.setAttribute('data-line-number', match);
+            mappedCheckboxes.add(checkbox);
+            lineNumber = match + 1;
+        });
+    }
 }
 
 function getCheckboxState(checkbox) {
@@ -1767,6 +1802,13 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
         }
         return result.textExpanded[index][expandLevel - 1];
     };
+
+    if (commands.includes('checkboxState')) {
+        if (!mappedCheckboxes.has(target)) return;
+        const task = getText()?.split('\n')[line];
+        if (!Number.isInteger(line) || !Number.isInteger(getFileLine(line)) ||
+            !task || !/^\s*- \[[ xX@?!~]\]/.test(task) || getCheckboxState(target) === null) return;
+    }
 
     // Create the custom context menu container and position off-screen immediately
     const contextMenu = document.createElement('div');

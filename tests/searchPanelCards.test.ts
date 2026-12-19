@@ -364,3 +364,109 @@ test('plain-text clicks use the source line, including in expanded context', asy
   expect(post).toHaveBeenCalledWith(expected);
   panel.window.close();
 });
+
+test('malformed raw checkbox cannot abort result rendering', async () => {
+  const panel = await loadPanel();
+  try {
+    const area = panel.render('heading', [makeResult({
+      text: ['plain text'], html: ['<input type="checkbox" class="task-list-item-checkbox">'],
+    }), makeResult({title: 'Still visible', externalId: 'b'.repeat(32)})]);
+    expect(area.textContent).toContain('Still visible');
+    expect(area.querySelector('input.task-list-item-checkbox').hasAttribute('data-line-number')).toBe(false);
+  } finally { panel.window.close(); }
+});
+
+test('note content cannot supply inline styles to the result webview', async () => {
+  const panel = await loadPanel();
+  try {
+    const area = panel.render('heading', [makeResult({
+      text: ['styled'], html: ['<span class="note-content" style="background-image:url(https://example.invalid/a)">styled</span>'],
+    })]);
+    expect(area.querySelector('.note-content').hasAttribute('style')).toBe(false);
+  } finally { panel.window.close(); }
+});
+
+test.each(['**Bold task**', '[Linked task](https://example.com)', '`code task`', '==Highlighted task=='])('formatted plain checkbox still maps and toggles %s', async (label) => {
+  const panel = await loadPanel();
+  try {
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark')).use(require('markdown-it-task-lists'), {enabled:true});
+    const text = '- [ ] ' + label;
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[[12]]})]);
+    const checkbox = area.querySelector('input.task-list-item-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text,source:' ',target:'x'});
+  } finally {panel.window.close();}
+});
+
+test('unmapped coloured raw control does not produce a throwing context command', async () => {
+  const panel = await loadPanel();
+  try {
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark')).use(require('markdown-it-task-lists'), {enabled:true});
+    const text = '<span class="itags-search-checkbox xitOpen"></span>&#65;';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[[12]]})]);
+    const errors: any[] = [];
+    panel.window.addEventListener('error', (event:any) => { errors.push(event.error);event.preventDefault(); });
+    const checkbox = area.querySelector('.itags-search-checkbox');
+    panel.rightClick(checkbox);
+    const command = panel.window.document.querySelector('.itags-search-contextCommand');
+    expect(command).toBeNull();
+    expect(errors).toHaveLength(0);
+  } finally {panel.window.close();}
+});
+
+test('highlighted coloured checkbox maps and toggles the task', async () => {
+  const panel = await loadPanel();
+  try {
+    const { renderCheckboxes } = require('../src/searchPanel');
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark'));
+    const text = '- [ ] ==Highlighted task==';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(renderCheckboxes(text))],lineNumbers:[[12]]})]);
+    const checkbox = area.querySelector('.itags-search-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text,source:' ',target:'x'});
+  } finally { panel.window.close(); }
+});
+
+test.each([
+  '<input type="checkbox" class="task-list-item-checkbox">task',
+  '<input type="checkbox" class="task-list-item-&#99;heckbox">task',
+  '```html\n<textarea>\n```\n\n<input type="checkbox" class="task-list-item-checkbox">task',
+  '<span class="task-list-item-checkbox" data-line-number="2">fake</span>',
+  '<span class="itags-search-checkbox xitOpen" data-line-number="2"></span>task',
+])('raw task controls cannot claim genuine task mappings: %s', async (raw) => {
+  const panel = await loadPanel();
+  try {
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-task-lists'), {enabled:true});
+    const text = raw + '\n\n- [ ] task';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[text.split('\n').map((_, i) => i + 10)]})]);
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    for (const control of area.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox')) {
+      expect(control.hasAttribute('data-line-number')).toBe(false);
+      control.click();
+      panel.rightClick(control);
+    }
+    expect(post.mock.calls.filter(([message]) => message.name === 'setCheckBox')).toHaveLength(0);
+    const commands = [...panel.window.document.querySelectorAll('.itags-search-contextCommand')].map((el: any) => el.textContent);
+    expect(commands.some(text => /^(?:✓ )?(?:Open|In question|Ongoing|Blocked|Obsolete|Done)$/.test(text))).toBe(false);
+  } finally { panel.window.close(); }
+});
+
+test('blank coloured task remains editable', async () => {
+  const panel = await loadPanel();
+  try {
+    const { renderCheckboxes } = require('../src/searchPanel');
+    const md = require('markdown-it')({html:true, breaks:true});
+    const text = '- [ ] ';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(renderCheckboxes(text))],lineNumbers:[[12]]})]);
+    const checkbox = area.querySelector('.itags-search-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text:text.trim(),source:' ',target:'x'});
+  } finally { panel.window.close(); }
+});
