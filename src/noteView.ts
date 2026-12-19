@@ -1,6 +1,6 @@
 import joplin from 'api';
 import { getTagSettings, TagSettings, queryStart, queryEnd, resultsStart, resultsEnd, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
-import { escapeRegex } from './utils';
+import { escapeRegex, isFilterRegexSafe } from './utils';
 import { formatFrontMatter, loadQuery, QueryRecord, REGEX as REGEX_SEARCH } from './searchPanel';
 import { GroupedResult, runSearch, normalizeIndentation, sortResults } from './search';
 import { NoteDatabase } from './db';
@@ -269,7 +269,8 @@ async function filterResults(
 ): Promise<GroupedResult[]> {
   if (!filter) { return results; }
 
-  const parsedFilter = parseFilter(filter, 2, !viewSettings.searchWithRegex);
+  const parsedFilter = parseFilter(filter, 2).map(pattern =>
+    viewSettings.searchWithRegex && isFilterRegexSafe(pattern) ? pattern : escapeRegex(pattern));
   // Filter out exclusion patterns for highlighting
   const inclusionPatterns = parsedFilter.filter(pattern => !pattern.startsWith('!'));
   let filterRegExp: RegExp | null = null;
@@ -294,8 +295,8 @@ async function filterResults(
     note.lineNumbers = note.lineNumbers.filter((_, i) => filteredIndices.includes(i));
 
     if ((highlight && inclusionPatterns.length > 0 && viewSettings.resultMarkerInNote && filterRegExp)) {
-      note.text = note.text.map(text => text.replace(filterRegExp, '==$1=='));
-      note.title = note.title.replace(filterRegExp, '==$1==');
+      note.text = note.text.map(text => text.length <= 4096 ? text.replace(filterRegExp, '==$1==') : text);
+      if (note.title.length <= 4096) note.title = note.title.replace(filterRegExp, '==$1==');
     }
   }
   
@@ -335,7 +336,9 @@ function containsFilter(
       if (!pattern) return !isExclusion;
       
       try {
-        const matches = lowerTarget.match(new RegExp(`(${pattern})`, 'gi'));
+        const matches = isFilterRegexSafe(pattern) && lowerTarget.length <= 4096
+          ? new RegExp(pattern, 'i').test(lowerTarget)
+          : lowerTarget.includes(pattern.toLowerCase());
         return isExclusion ? !matches : !!matches;
       } catch (error) {
         console.warn('Tag Navigator: Invalid regex pattern:', pattern, error);

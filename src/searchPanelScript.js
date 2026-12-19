@@ -607,6 +607,13 @@ function updateNoteList() {
     }
 }
 
+// Mirror the conservative synchronous filter subset in utils.ts.
+function isFilterRegexSafe(pattern) {
+    return pattern.length <= 100 &&
+        !/[{}]|\)[+*?]|\(\?|\\[1-9k]/.test(pattern) &&
+        (pattern.match(/[+*?]/g) || []).length <= 1;
+}
+
 // Check that all words are in the target
 function containsFilter(target, filter, min_chars=1, otherTarget='') {
     const lowerTarget = (target + otherTarget).toLowerCase();
@@ -621,7 +628,9 @@ function containsFilter(target, filter, min_chars=1, otherTarget='') {
             if (!pattern) return !isExclusion;
             
             try {
-                const matches = lowerTarget.match(new RegExp(`(${pattern})`, 'gi'));
+                const matches = isFilterRegexSafe(pattern) && lowerTarget.length <= 4096
+                    ? new RegExp(pattern, 'i').test(lowerTarget)
+                    : lowerTarget.includes(pattern.toLowerCase());
                 return isExclusion ? !matches : !!matches;
             } catch (error) {
                 console.warn('Tag Navigator: Invalid regex pattern:', pattern, error);
@@ -955,22 +964,6 @@ function updateResultsArea() {
         const parsedFilter = parseFilter(filter, min_chars=2);
         // Filter out exclusion patterns for highlighting
         const inclusionPatterns = parsedFilter.filter(pattern => !pattern.startsWith('!'));
-        let filterRegExp = null;
-        if (inclusionPatterns.length > 0) {
-            try {
-                filterRegExp = new RegExp(`(?<!<[^>]*)(${inclusionPatterns.join('|')})(?![^<]*>)`, 'gi');
-            } catch (error) {
-                console.warn('Tag Navigator: Invalid regex for highlighting:', inclusionPatterns, error);
-                // Fall back to simple regex without lookbehind/lookahead
-                try {
-                    filterRegExp = new RegExp(`(${inclusionPatterns.join('|')})`, 'gi');
-                } catch (fallbackError) {
-                    console.warn('Tag Navigator: Fallback regex also failed, disabling highlighting:', fallbackError);
-                    filterRegExp = null;
-                }
-            }
-        }
-
         // Apply title highlighting once before processing content sections.
         // The footer is deliberately left unhighlighted: it is de-emphasised by design.
         // attachCardControls() prepends the open-note arrow after this point.

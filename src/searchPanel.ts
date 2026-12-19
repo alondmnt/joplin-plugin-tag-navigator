@@ -9,7 +9,7 @@ import {
 } from './utils';
 import { GroupedResult, Query, QueryRecord, runSearch, sortResults } from './search';
 import { NoteDatabase, processNote } from './db';
-import { validatePanelMessage, ValidationError } from './validation';
+import { validatePanelMessage, ValidationError, VALIDATION_LIMITS, validateQuery as validatePanelQuery } from './validation';
 import { clearObjectReferences, clearApiResponse, createManagedTimeout } from './memory';
 
 // Cached markdown-it instance
@@ -1376,6 +1376,9 @@ export function loadQuery(note: any): QueryRecord {
         throw new Error('Query record is empty');
       }
 
+      if (record[1].length > VALIDATION_LIMITS.MAX_QUERY_LENGTH) {
+        throw new Error('Saved query exceeds the maximum length');
+      }
       let jsonContent = record[1].trim();
 
       // Handle markdown code block format: ```json\n...content...\n```
@@ -1403,7 +1406,7 @@ export function loadQuery(note: any): QueryRecord {
         loadedQuery = savedQuery;
       }
     } catch (error) {
-      console.debug('Error loading query:', record[1], error);
+      console.debug('Error loading query:', error.message);
     }
   }
   return loadedQuery;
@@ -1417,8 +1420,11 @@ export function loadQuery(note: any): QueryRecord {
  * @returns Structurally validated query configuration
  */
 function validateQuery(query: QueryRecord): QueryRecord {
-  if (!query.query) {
-    return query;
+  if (!query || !Array.isArray(query.query)) throw new Error('Invalid saved query');
+  // Use the same condition limits and field validation as interactive queries.
+  validatePanelQuery(query.query);
+  if (typeof query.filter === 'string' && query.filter.length > VALIDATION_LIMITS.MAX_FILTER_LENGTH) {
+    throw new Error('Saved query filter exceeds the maximum length');
   }
   if (typeof query.filter !== 'string') {
     query.filter = null;
