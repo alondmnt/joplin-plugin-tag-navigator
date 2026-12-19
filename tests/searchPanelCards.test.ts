@@ -430,3 +430,41 @@ test('highlighted coloured checkbox maps and toggles the task', async () => {
     expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text,source:' ',target:'x'});
   } finally { panel.window.close(); }
 });
+
+test.each([
+  '<input type="checkbox" class="task-list-item-checkbox">task',
+  '<span class="task-list-item-checkbox" data-line-number="2">fake</span>',
+  '<span class="itags-search-checkbox xitOpen" data-line-number="2"></span>task',
+])('raw task controls cannot claim genuine task mappings: %s', async (raw) => {
+  const panel = await loadPanel();
+  try {
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-task-lists'), {enabled:true});
+    const text = raw + '\n\n- [ ] task';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[[10,11,12]]})]);
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    for (const control of area.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox')) {
+      expect(control.hasAttribute('data-line-number')).toBe(false);
+      control.click();
+      panel.rightClick(control);
+    }
+    expect(post.mock.calls.filter(([message]) => message.name === 'setCheckBox')).toHaveLength(0);
+    const commands = [...panel.window.document.querySelectorAll('.itags-search-contextCommand')].map((el: any) => el.textContent);
+    expect(commands.some(text => /^(?:✓ )?(?:Open|In question|Ongoing|Blocked|Obsolete|Done)$/.test(text))).toBe(false);
+  } finally { panel.window.close(); }
+});
+
+test('blank coloured task remains editable', async () => {
+  const panel = await loadPanel();
+  try {
+    const { renderCheckboxes } = require('../src/searchPanel');
+    const md = require('markdown-it')({html:true, breaks:true});
+    const text = '- [ ] ';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(renderCheckboxes(text))],lineNumbers:[[12]]})]);
+    const checkbox = area.querySelector('.itags-search-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text:text.trim(),source:' ',target:'x'});
+  } finally { panel.window.close(); }
+});
