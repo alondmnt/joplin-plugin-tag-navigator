@@ -106,7 +106,8 @@ export async function runSearch(
   const resultSettings = await getResultSettings();
   const groupingMode = params.options?.resultGrouping || resultSettings.resultGrouping;
   const mode = params.mode || 'dnf';
-  const queryResults = await getQueryResults(db, query, currentNote, mode);
+  // Query matching and colour/index capture must run in one synchronous turn.
+  const queryResults = getQueryResults(db, query, currentNote, settings, mode);
   let groupedResults = await processQueryResults(
     db,
     queryResults,
@@ -135,12 +136,13 @@ export async function runSearch(
  * @param mode Query interpretation mode ('dnf' or 'cnf')
  * @returns Dictionary of note IDs to sets of line numbers
  */
-async function getQueryResults(
+function getQueryResults(
   db: NoteDatabase,
   query: Query[][],
   currentNote: { id?: string },
+  tagSettings: TagSettings,
   mode: 'dnf' | 'cnf' = 'dnf'
-): Promise<ResultSet> {
+): ResultSet {
   const combineWithinGroup = mode === 'cnf' ? unionResults : intersectResults;
   const combineBetweenGroups = mode === 'cnf' ? intersectResults : unionResults;
 
@@ -170,7 +172,6 @@ async function getQueryResults(
         }
 
       } else if (queryPart.minValue || queryPart.maxValue) {
-        const tagSettings = await getTagSettings();
         const minValue = queryPart.minValue ?
           parseDateTag(queryPart.minValue.toLowerCase(), tagSettings) : null;
         const maxValue = queryPart.maxValue ?
@@ -355,7 +356,7 @@ async function processQueryResults(
         continue;
       }
 
-      pendingResults.push({
+      const pending: GroupedResult = {
         externalId,
         lineNumbers: [lines],
         text: [],
@@ -363,7 +364,12 @@ async function processQueryResults(
         color: color,
         title: '',
         tags: [], // Will be populated after grouping
-      });
+      };
+      if (sourceShare) {
+        pending.updatedTime = db.getNoteUpdatedTime(externalId);
+        resultIndexes.set(pending, note);
+      }
+      pendingResults.push(pending);
     }
 
     // Clear map and lineNumbers array to prevent memory leaks
@@ -440,11 +446,11 @@ async function getTextAndTitleByGroup(
 ): Promise<GroupedResult | null> {
   let note = await joplin.data.get(['notes', result.externalId],
     { fields: ['title', 'body', 'updated_time', 'created_time', 'user_updated_time', 'user_created_time', 'parent_id', ...(sourceShare ? ['share_id'] : [])] });
-  const sourceIndex = db.notes[result.externalId];
   if (sourceShare) {
     if (await notebookShare(note) !== sourceShare) return null;
     // Grouping uses indexed tags and line numbers as well as the live body.
-    if (!sourceIndex || sourceIndex !== db.notes[result.externalId] || note.updated_time !== db.getNoteUpdatedTime(result.externalId)) {
+    assertResultIndex(result, db);
+    if (note.updated_time !== result.updatedTime) {
       throw new ViewScopeError('The source note changed. Refresh the index before updating this view.');
     }
   }
@@ -487,8 +493,6 @@ async function getTextAndTitleByGroup(
   
   // Extract unique tags per group
   if (sourceShare) {
-    result.updatedTime = note.updated_time;
-    resultIndexes.set(result, sourceIndex);
     assertResultIndex(result, db);
   }
   result.tags = extractTagsPerGroup(groupedLines, db, result.externalId, tagSettings);

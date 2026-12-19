@@ -119,3 +119,28 @@ test.each(['list', 'table', 'kanban'])('reindex during shared %s rendering abort
   expect(await refresh(view, 'team', 0, false, true)).toBeUndefined();
   expect(api.data.put).not.toHaveBeenCalled();
 });
+
+test('reindex before live source read should not publish a private prior color', async () => {
+  api.settings.values.mockResolvedValue({'itags.todayTag':'','itags.monthTag':'','itags.weekTag':'','itags.nestedTags':true,'itags.noteViewColorTitles':true});
+  const query = {query:[[{tag:'#work',negated:false}]],filter:'',displayInNote:'list'};
+  const target = {id:'view',body:queryStart+JSON.stringify(query)+queryEnd+resultsStart+'stale'+resultsEnd, share_id:'team',parent_id:'team',is_shared:0};
+  const db=new NoteDatabase();
+  const tags=await getTagSettings();
+  const original = {id:'source', title:'private', body:'old #work #color=private-secret', parent_id:'personal', share_id:'',updated_time:1,markup_language:1,is_conflict:0};
+  const current = {...original,title:'shared',body:'new #work',parent_id:'team',share_id:'team',updated_time:2};
+  await processNote(db, original, tags);
+  let moved=false;
+  api.data.get.mockImplementation(async ([kind,id],options)=>{
+    if(kind==='folders') return {title:id,parent_id:'',share_id:id==='team'?'team':''};
+    if(id==='view') return {...target};
+    if(!moved){moved=true; await processNote(db,current,tags);}
+    return {...current};
+  });
+  await displayResultsInNote(db,target,tags,await getNoteViewSettings(),await getResultSettings());
+  expect(moved).toBe(true);
+  expect(api.data.put).not.toHaveBeenCalled();
+  // An unchanged fresh search should render only the current shared source.
+  await displayResultsInNote(db,target,tags,await getNoteViewSettings(),await getResultSettings());
+  expect(api.data.put.mock.calls[0][2].body).toContain('new #work');
+  expect(api.data.put.mock.calls[0][2].body).not.toContain('private-secret');
+});
