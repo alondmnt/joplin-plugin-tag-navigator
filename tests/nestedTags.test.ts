@@ -320,3 +320,8 @@ describe('front matter line membership', () => {
     expect(await insertions(128)).toBeLessThan(2.5 * await insertions(64));
   });
 });
+
+test('expired tags reactivate only in the new scope', () => {
+  const tags = parseTagsLines('- #first\n  child\n- #second\n  child\n- #first\n  child', makeTagSettings({ inheritTags: true }));
+  expect(Array.from(tags.find(tag => tag.tag === '#first').lines)).toEqual([0, 1, 4, 5]);
+});
