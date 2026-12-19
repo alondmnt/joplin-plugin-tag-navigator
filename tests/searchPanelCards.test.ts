@@ -385,3 +385,33 @@ test('note content cannot supply inline styles to the result webview', async () 
     expect(area.querySelector('.note-content').hasAttribute('style')).toBe(false);
   } finally { panel.window.close(); }
 });
+
+test.each(['**Bold task**', '[Linked task](https://example.com)', '`code task`'])('formatted plain checkbox still maps and toggles %s', async (label) => {
+  const panel = await loadPanel();
+  try {
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark')).use(require('markdown-it-task-lists'), {enabled:true});
+    const text = '- [ ] ' + label;
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[[12]]})]);
+    const checkbox = area.querySelector('input.task-list-item-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text,source:' ',target:'x'});
+  } finally {panel.window.close();}
+});
+
+test('unmapped coloured raw control does not produce a throwing context command', async () => {
+  const panel = await loadPanel();
+  try {
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark')).use(require('markdown-it-task-lists'), {enabled:true});
+    const text = '<span class="itags-search-checkbox xitOpen"></span>&#65;';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(text)],lineNumbers:[[12]]})]);
+    const errors: any[] = [];
+    panel.window.addEventListener('error', (event:any) => { errors.push(event.error);event.preventDefault(); });
+    const checkbox = area.querySelector('.itags-search-checkbox');
+    panel.rightClick(checkbox);
+    const command = panel.window.document.querySelector('.itags-search-contextCommand');
+    expect(command).toBeNull();
+    expect(errors).toHaveLength(0);
+  } finally {panel.window.close();}
+});

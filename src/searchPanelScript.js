@@ -1689,10 +1689,18 @@ function addLineNumberToCheckboxes(entryEl, text) {
         let lineNumber = 0;
         entryEl.querySelectorAll(selector).forEach(checkbox => {
             checkbox.removeAttribute('data-line-number');
-            const label = checkbox.nextSibling?.textContent?.trim();
+            // Markdown-it inserts a whitespace text node before formatted labels
+            // (e.g. bold or links). Walk past whitespace, not past the task.
+            let sibling = checkbox.nextSibling;
+            while (sibling && !sibling.textContent?.trim()) sibling = sibling.nextSibling;
+            const label = sibling?.textContent?.trim();
             if (!label) return;
             let match = lineNumber;
-            while (match < textContent.length && !textContent[match].includes(label)) match++;
+            while (match < textContent.length) {
+                const task = textContent[match].match(/^\s*- \[([ xX@?!~])\]\s*(.*)$/);
+                if (task && task[2].startsWith(label)) break;
+                match++;
+            }
             if (match === textContent.length) return;
             checkbox.setAttribute('data-line-number', match);
             lineNumber = match + 1;
@@ -1769,6 +1777,12 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
         }
         return result.textExpanded[index][expandLevel - 1];
     };
+
+    if (commands.includes('checkboxState')) {
+        const task = getText()?.split('\n')[line];
+        if (!Number.isInteger(line) || !Number.isInteger(getFileLine(line)) ||
+            !task || !/^\s*- \[[ xX@?!~]\]/.test(task) || getCheckboxState(target) === null) return;
+    }
 
     // Create the custom context menu container and position off-screen immediately
     const contextMenu = document.createElement('div');
