@@ -12,7 +12,7 @@ beforeEach(() => {
 });
 
 /** Exercise the real index, saved-query reader, renderer and Data API write boundary together. */
-async function refresh(display: string, share: string, published = 0, move = false) {
+async function refresh(display: string, share: string, published = 0, move = false, reindex = false) {
   const query = { query: [[{ tag: '#work', negated: false }]], filter: '', displayInNote: display };
   const body = queryStart + JSON.stringify(query) + queryEnd + resultsStart + 'stale result' + resultsEnd;
   const target = { id: 'view', body, share_id: share, parent_id: share || 'personal', is_shared: published };
@@ -21,7 +21,12 @@ async function refresh(display: string, share: string, published = 0, move = fal
     body: '- [ ] ' + folder + ' text #work #constructor=example', updated_time: 1, markup_language: 1, is_conflict: 0,
   }]));
   api.data.get.mockImplementation(async ([kind, id], options) => {
-    if (kind === 'folders') return { title: id, parent_id: '', share_id: id === 'personal' ? '' : id };
+    if (kind === 'folders') {
+      if (reindex && id === 'team' && options.fields.includes('title')) {
+        await processNote(db, { ...notes.team, body: '#work #private=secret', updated_time: 2 }, tags);
+      }
+      return { title: id, parent_id: '', share_id: id === 'personal' ? '' : id };
+    }
     if (id === 'view') return move && options.fields.includes('body') ? { ...target, parent_id: 'other' } : { ...target };
     return { ...notes[id] };
   });
@@ -108,4 +113,9 @@ test('a missing ancestor during full-path rendering leaves the first view intact
   expect(api.data.put.mock.calls).toEqual([[
     ['notes', 'second'], null, { body: expect.stringContaining('/second-parent/second-leaf/') },
   ]]);
+});
+
+test.each(['list', 'table', 'kanban'])('reindex during shared %s rendering aborts the write', async view => {
+  expect(await refresh(view, 'team', 0, false, true)).toBeUndefined();
+  expect(api.data.put).not.toHaveBeenCalled();
 });

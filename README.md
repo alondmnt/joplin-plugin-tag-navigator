@@ -233,7 +233,7 @@ Tag values are a bit similar to nested tags as multiple parts of the tag are tre
 
 A generated list, table or kanban in a shared notebook uses results from that same share. Directly published notes keep their last generated results during automatic refreshes and when you save a query. To update a published note once, choose **Note view: Refresh** and confirm. This can publish matching text from private notes. Inconsistent sharing metadata pauses generation. The search panel continues to use the configured index. A later successful refresh replaces the previous result block. Check previously shared views for private text that may already have synced.
 
-Joplin’s note metadata identifies the root of a published note. A linked note may also be visible through recursive publication. Review generated views before publishing linked notes.
+Joplin’s note metadata identifies the root of a published note. A linked note may also be visible through recursive publication. Recursive publication was disabled in Joplin after its initial introduction; legacy or custom servers may still support it. The plugin API does not expose effective recursive publication scope. Avoid recursively publishing generated views, and review their contents before publishing linked notes.
 
 ### Front matter tags
 

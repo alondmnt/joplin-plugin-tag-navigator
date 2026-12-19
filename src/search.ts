@@ -72,6 +72,17 @@ export interface GroupedResult extends SortableItem {
 }
 
 /** Cached regex patterns */
+// Keep the identity of the index entry used for a shared result, without serializing it.
+const resultIndexes = new WeakMap<GroupedResult, NoteDatabase['notes'][string]>();
+
+export function assertResultIndex(result: GroupedResult, db: NoteDatabase): void {
+  const index = resultIndexes.get(result);
+  if (index && (db.notes[result.externalId] !== index ||
+      db.getNoteUpdatedTime(result.externalId) !== result.updatedTime)) {
+    throw new ViewScopeError('The source note changed. Refresh the index before updating this view.');
+  }
+}
+
 export const REGEX = {
   leadingWhitespace: /^(\s*)/,
   codeBlockStart: /^\s*```/,
@@ -377,7 +388,7 @@ async function processQueryResults(
         continue;
       }
       for (let i = 0; i < result.text.length; i++) {
-        flattened.push({
+        const flattenedResult: GroupedResult = {
           externalId: result.externalId,
           title: result.title,
           notebook: result.notebook,
@@ -394,7 +405,10 @@ async function processQueryResults(
           htmlExpanded: result.htmlExpanded ? [result.htmlExpanded[i]] : undefined,
           expandLevels: result.expandLevels ? [result.expandLevels[i]] : undefined,
           lineNumbersExpanded: result.lineNumbersExpanded ? [result.lineNumbersExpanded[i]] : undefined,
-        });
+        };
+        const index = resultIndexes.get(result);
+        if (index) resultIndexes.set(flattenedResult, index);
+        flattened.push(flattenedResult);
       }
       // Clear original multi-section container arrays after extraction
       clearObjectReferences(result);
@@ -426,10 +440,11 @@ async function getTextAndTitleByGroup(
 ): Promise<GroupedResult | null> {
   let note = await joplin.data.get(['notes', result.externalId],
     { fields: ['title', 'body', 'updated_time', 'created_time', 'user_updated_time', 'user_created_time', 'parent_id', ...(sourceShare ? ['share_id'] : [])] });
+  const sourceIndex = db.notes[result.externalId];
   if (sourceShare) {
     if (await notebookShare(note) !== sourceShare) return null;
     // Grouping uses indexed tags and line numbers as well as the live body.
-    if (note.updated_time !== db.getNoteUpdatedTime(result.externalId)) {
+    if (!sourceIndex || sourceIndex !== db.notes[result.externalId] || note.updated_time !== db.getNoteUpdatedTime(result.externalId)) {
       throw new ViewScopeError('The source note changed. Refresh the index before updating this view.');
     }
   }
@@ -471,6 +486,11 @@ async function getTextAndTitleByGroup(
   result.lineNumbers = groupedLines;
   
   // Extract unique tags per group
+  if (sourceShare) {
+    result.updatedTime = note.updated_time;
+    resultIndexes.set(result, sourceIndex);
+    assertResultIndex(result, db);
+  }
   result.tags = extractTagsPerGroup(groupedLines, db, result.externalId, tagSettings);
   result.title = note.title;
   result.notebook = notebook;

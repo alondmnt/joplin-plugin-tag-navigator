@@ -2,7 +2,7 @@ import joplin from 'api';
 import { getTagSettings, TagSettings, queryStart, queryEnd, resultsStart, resultsEnd, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
 import { escapeRegex } from './utils';
 import { formatFrontMatter, loadQuery, QueryRecord, REGEX as REGEX_SEARCH } from './searchPanel';
-import { GroupedResult, runSearch, normalizeIndentation, sortResults } from './search';
+import { GroupedResult, runSearch, normalizeIndentation, sortResults, assertResultIndex } from './search';
 import { NoteDatabase } from './db';
 import { processResultsForKanban, buildKanban, sortKanbanItems } from './kanban';
 import { clearObjectReferences, clearApiResponse } from './memory';
@@ -198,6 +198,18 @@ async function renderNoteView(
   }
   // A source title or paragraph can quote the markers used to locate the saved query or its results.
   const content = resultsString.replace(REGEX.reservedMarker, marker => '&lt;' + marker.slice(1));
+  // Recheck live source scope before publishing results, and reject a changed index.
+  if (share) {
+    for (const result of filteredResults) {
+      const source = await joplin.data.get(['notes', result.externalId], {
+        fields: ['updated_time', 'parent_id', 'share_id'],
+      });
+      if (await notebookShare(source) !== share || source.updated_time !== result.updatedTime) {
+        throw new ViewScopeError('A source note changed while generating this view.');
+      }
+    }
+    for (const result of filteredResults) assertResultIndex(result, db);
+  }
   const updated = await writeGeneratedBlock(note, resultsStart + content + resultsEnd, noteViewLocation, metadata);
   return updated ? { tableColumns, tableDefaultValues, tableColumnSeparators } : null;
 }
@@ -498,6 +510,7 @@ async function processResultForTable(
   tagSettings: TagSettings
 ): Promise<[TableResult, TagViewInfo[]]> {
   const tableResult = result as TableResult;
+  assertResultIndex(result, db);
   const note = db.notes[result.externalId];
 
   // Get the tags for each line in the results from the database
