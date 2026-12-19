@@ -386,7 +386,7 @@ test('note content cannot supply inline styles to the result webview', async () 
   } finally { panel.window.close(); }
 });
 
-test.each(['**Bold task**', '[Linked task](https://example.com)', '`code task`'])('formatted plain checkbox still maps and toggles %s', async (label) => {
+test.each(['**Bold task**', '[Linked task](https://example.com)', '`code task`', '==Highlighted task=='])('formatted plain checkbox still maps and toggles %s', async (label) => {
   const panel = await loadPanel();
   try {
     const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark')).use(require('markdown-it-task-lists'), {enabled:true});
@@ -414,4 +414,19 @@ test('unmapped coloured raw control does not produce a throwing context command'
     expect(command).toBeNull();
     expect(errors).toHaveLength(0);
   } finally {panel.window.close();}
+});
+
+test('highlighted coloured checkbox maps and toggles the task', async () => {
+  const panel = await loadPanel();
+  try {
+    const { renderCheckboxes } = require('../src/searchPanel');
+    const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-mark'));
+    const text = '- [ ] ==Highlighted task==';
+    const area = panel.render('heading', [makeResult({text:[text],html:[md.render(renderCheckboxes(text))],lineNumbers:[[12]]})]);
+    const checkbox = area.querySelector('.itags-search-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text,source:' ',target:'x'});
+  } finally { panel.window.close(); }
 });

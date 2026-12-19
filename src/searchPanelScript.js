@@ -1698,7 +1698,7 @@ function addLineNumberToCheckboxes(entryEl, text) {
             let match = lineNumber;
             while (match < textContent.length) {
                 const task = textContent[match].match(/^\s*- \[([ xX@?!~])\]\s*(.*)$/);
-                if (task && task[2].startsWith(label)) break;
+                if (task && task[2].includes(label)) break;
                 match++;
             }
             if (match === textContent.length) return;
