@@ -214,7 +214,7 @@ export function parseTagsLines(text: string, tagSettings: TagSettings, options: 
     tagsLevel.forEach((level, tag) => {
       if (indentLevel <= level) {
         // We're above the level where the tag was found, reset it
-        tagsLevel.set(tag, -1);
+        tagsLevel.delete(tag);
       } else if (tagSettings.inheritTags && level >= 0) {
         // Add the current line to the tag
         tagsMap.get(tag).lines.add(lineIndex);
@@ -229,7 +229,7 @@ export function parseTagsLines(text: string, tagSettings: TagSettings, options: 
       // e.g., when going from ### (level 3) to ## (level 2), clear level 3 tags
       tagsHeading.forEach((level, tag) => {
         if (level >= headingLevel) {
-          tagsHeading.set(tag, -1);  // -1 indicates tag is no longer active
+          tagsHeading.delete(tag);
         }
       });
     }
@@ -286,16 +286,11 @@ export function parseTagsLines(text: string, tagSettings: TagSettings, options: 
           // Set tag level
           if (!tagsLevel.has(child)) {
             tagsLevel.set(child, indentLevel);
-          } else if (tagsLevel.get(child) < 0) {
-            tagsLevel.set(child, indentLevel);
           }
 
           // Set tags found in current heading
           if (tagSettings.inheritTags && headingLevel > 0) {
             if (!tagsHeading.has(child)) {
-              tagsHeading.set(child, headingLevel);
-            } else if (tagsHeading.get(child) === -1) {
-              // Reactivate tag at current heading level
               tagsHeading.set(child, headingLevel);
             } else if (tagsHeading.get(child) > headingLevel) {
               // Keep the smallest heading level since h1 (level 1) is higher in hierarchy than h2 (level 2)
@@ -634,7 +629,7 @@ export async function parseLinkLines(text: string, ignoreCodeBlocks: boolean, in
     linkLevel.forEach((level, key) => {
       if (indentLevel <= level) {
         // We're above the level where the link was found, reset it
-        linkLevel.set(key, -1);
+        linkLevel.delete(key);
       } else if (inheritTags && level >= 0) {
         // Add the line to the link
         const result = JSON.parse(key);
@@ -659,8 +654,6 @@ export async function parseLinkLines(text: string, ignoreCodeBlocks: boolean, in
       const key = JSON.stringify({ title: match[1], noteId: match[2].match(noteIdRegex)?.[0] });
       if (!linkLevel.has(key)) {
         linkLevel.set(key, indentLevel);
-      } else if (linkLevel.get(key) < 0) {
-        linkLevel.set(key, indentLevel);
       }
     }
     // Resetting lastIndex since we are reusing the RegExp
@@ -676,8 +669,6 @@ export async function parseLinkLines(text: string, ignoreCodeBlocks: boolean, in
       // Set link level
       const key = JSON.stringify({ title: match[1] });
       if (!linkLevel.has(key)) {
-        linkLevel.set(key, indentLevel);
-      } else if (linkLevel.get(key) < 0) {
         linkLevel.set(key, indentLevel);
       }
     }

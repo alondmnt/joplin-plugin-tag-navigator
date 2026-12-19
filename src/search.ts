@@ -420,7 +420,7 @@ async function processQueryResults(
       clearObjectReferences(result);
     }
     groupedResults.length = 0;
-    groupedResults.push(...flattened);
+    for (const result of flattened) groupedResults.push(result);
     flattened.length = 0;
   }
 
@@ -524,6 +524,7 @@ async function getTextAndTitleByGroup(
         result.lineNumbersExpanded.push([]);
         return [];
       }
+      const contentLineSet = new Set(contentLines);
       const levels: string[] = [];
       const levelLineNumbers: number[][] = [];  // Track line numbers per level
 
@@ -549,7 +550,7 @@ async function getTextAndTitleByGroup(
 
         // Mark core vs context lines for CSS styling
         const markLine = (text: string, lineNum: number): string => {
-          if (contentLines.includes(lineNum)) {
+          if (contentLineSet.has(lineNum)) {
             return text + '\u200B\u2061';  // Core marker
           }
           return text + '\u200B\u2060';  // Context marker
@@ -571,8 +572,7 @@ async function getTextAndTitleByGroup(
         ? group.filter(line => line !== headingLine)
         : group;
       if (contentLines.length === 0) return 0;
-      const minLine = Math.min(...contentLines);
-      const maxLine = Math.max(...contentLines);
+      const [minLine, maxLine] = lineBounds(contentLines);
       return (minLine > 0 || maxLine < lines.length - 1) ? 3 : 0;
     });
   }
@@ -594,7 +594,7 @@ async function getTextAndTitleByGroup(
  *          - An array of line number groups, where each group is consecutive lines or lines under the same heading
  *          - An array of heading line numbers corresponding to each group
  */
-async function groupLines(lines: string[], result: GroupedResult, groupingMode: string): Promise<[number[][], number[]]> {
+export async function groupLines(lines: string[], result: GroupedResult, groupingMode: string): Promise<[number[][], number[]]> {
   // Group line numbers based on the selected mode
   let groupedLines: number[][] = [];
   let groupTitleLine: number[] = [];  // Line number of the title for each group
@@ -621,6 +621,13 @@ async function groupLines(lines: string[], result: GroupedResult, groupingMode: 
   } else if (groupingMode === 'heading') {
     // Group by heading - find the nearest heading above each line
     const headingRegex = /^(#{1,6})\s+(.*)$/;
+    // Store the preceding heading for each line once instead of scanning backwards.
+    const precedingHeading = new Int32Array(lines.length);
+    let previousHeading = -1;
+    for (let i = 0; i < lines.length; i++) {
+      precedingHeading[i] = previousHeading;
+      if (headingRegex.test(lines[i])) previousHeading = i;
+    }
     let currentHeadingLine = -1;
     let currentGroup: number[] = [];
 
@@ -629,13 +636,7 @@ async function groupLines(lines: string[], result: GroupedResult, groupingMode: 
       const isHeading = headingRegex.test(lines[lineNumber]);
 
       // Find the nearest heading above this line
-      let newHeadingLine = -1;
-      for (let i = lineNumber - 1; i >= 0; i--) {
-        if (headingRegex.test(lines[i])) {
-          newHeadingLine = i;
-          break;
-        }
-      }
+      const newHeadingLine = precedingHeading[lineNumber] ?? -1;
 
       // If we found a new heading above or this is a heading, start a new group
       if (newHeadingLine !== currentHeadingLine || isHeading) {
@@ -784,6 +785,16 @@ function extractTagsPerGroup(
  *                        Receives the normalized text and original line number.
  * @returns The normalized text.
 */
+function lineBounds(lines: number[]): [number, number] {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const line of lines) {
+    min = Math.min(min, line);
+    max = Math.max(max, line);
+  }
+  return [min, max];
+}
+
 export function normalizeIndentation(
   noteText: string[],
   groupLines: number[],
@@ -791,85 +802,33 @@ export function normalizeIndentation(
 ): string {
     if (groupLines.length === 0) return '';
 
-    let groupText: string[] = [];
-    let parentLines: number[] = [];
-    let parentIndent: number[] = [];
-    let normalizedIndent: number[] = [];  // This array stores the *normalized* indentation for each parent line
-
-    for (let i = Math.min(...groupLines); i <= Math.max(...groupLines); i++) {
-      // Blank lines: include in output but don't affect hierarchy tracking
-      if (!noteText[i] || noteText[i].trim() === '') {
-        if (groupLines.includes(i)) {
-          groupText.push('');
-        }
-        continue;
-      }
-
-      const lineIndentation = noteText[i].match(REGEX.leadingWhitespace)?.[0].length ?? 0;
-
-      // Update indentation arrays
-      while (parentIndent.length > 0 && lineIndentation <= parentIndent[parentIndent.length - 1]) {
-        parentLines.pop();
-        parentIndent.pop();
-        normalizedIndent.pop();
-      }
-
-      // Calculate normalized indentation
-      let currentNormalizedIndent = 0;
-      if (parentIndent.length > 0) {
-        // If we have a parent, our indentation is relative to it
-        currentNormalizedIndent = normalizedIndent[normalizedIndent.length - 1] + 
-          (lineIndentation - parentIndent[parentIndent.length - 1]);
-      } else {
-        // If no parent, this is a root level line
-        currentNormalizedIndent = 0;
-      }
-
-      parentLines.push(i);
-      parentIndent.push(lineIndentation);
-      normalizedIndent.push(currentNormalizedIndent);
-
-      if (!groupLines.includes(i)) {
-        continue;
-      }
-
-      // Find the first parent that appears in the group
-      let parent = -1;
-      for (let j = parentLines.length - 2; j >= 0; j--) {
-        if (groupLines.includes(parentLines[j])) {
-          parent = j;
-          break;
-        }
-      }
-
-      // Update normalized indentation based on the found parent
-      if (parent !== -1) {
-        // If we found a parent in the group, update our normalized indentation
-        normalizedIndent[normalizedIndent.length - 1] = normalizedIndent[parent] + 
-          (lineIndentation - parentIndent[parent]);
-      } else {
-        // If no parent in the group, this is a root level line
-        normalizedIndent[normalizedIndent.length - 1] = 0;
-      }
-
-      const sliceIndex = Math.max(0, lineIndentation - normalizedIndent[normalizedIndent.length - 1]);
-      let text = noteText[i].slice(sliceIndex);
-      // Apply optional line transformer
-      if (lineTransformer) {
-        text = lineTransformer(text, i);
-      }
-      groupText.push(text);
+    const groupText: string[] = [];
+    const selected = new Set(groupLines);
+    let first = Infinity;
+    let last = -Infinity;
+    for (const line of groupLines) {
+      first = Math.min(first, line);
+      last = Math.max(last, line);
     }
 
-    const result = groupText.join('\n');
-    
-    // Clear temporary arrays to prevent memory leaks
-    groupText.length = 0;
-    parentLines.length = 0;
-    parentIndent.length = 0;
-    normalizedIndent.length = 0;
-    
-    return result;
+    // Only selected ancestors affect output indentation. Unselected lines
+    // still close preceding scopes, so visit every intervening line once.
+    const parents: { indent: number, normalized: number }[] = [];
+    for (let i = first; i <= last; i++) {
+      if (!noteText[i] || noteText[i].trim() === '') {
+        if (selected.has(i)) groupText.push('');
+        continue;
+      }
+      const indent = noteText[i].match(REGEX.leadingWhitespace)?.[0].length ?? 0;
+      while (parents.length && indent <= parents[parents.length - 1].indent) parents.pop();
+      if (!selected.has(i)) continue;
+      const parent = parents[parents.length - 1];
+      const normalized = parent ? parent.normalized + indent - parent.indent : 0;
+      parents.push({ indent, normalized });
+      const text = noteText[i].slice(Math.max(0, indent - normalized));
+      groupText.push(lineTransformer ? lineTransformer(text, i) : text);
+    }
+    return groupText.join('\n');
 }
 
 /**
@@ -964,8 +923,8 @@ function sortSectionsWithinResult(
     }
 
     // Break ties using minimum line number
-    const aMinLine = Math.min(...result.lineNumbers[aIndex]);
-    const bMinLine = Math.min(...result.lineNumbers[bIndex]);
+    const aMinLine = lineBounds(result.lineNumbers[aIndex])[0];
+    const bMinLine = lineBounds(result.lineNumbers[bIndex])[0];
     return aMinLine - bMinLine;
   });
 
@@ -1090,6 +1049,6 @@ export function sortResults<T extends SortableItem>(
     }
 
     // Break ties using minimum line number
-    return (Math.min(...a.lineNumbers[0]) - Math.min(...b.lineNumbers[0]));
+    return (lineBounds(a.lineNumbers[0])[0] - lineBounds(b.lineNumbers[0])[0]);
   });
 }
