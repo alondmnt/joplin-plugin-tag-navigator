@@ -58,6 +58,17 @@ export function isRegexSafe(pattern: string): boolean {
 }
 
 /**
+ * Conservative subset for synchronous filters over synced content.
+ * Reject group repetition, backreferences, lookarounds, bounded repetition
+ * and multiple quantifiers; unsafe expressions fall back to literal matching.
+ */
+export function isFilterRegexSafe(pattern: string): boolean {
+  return isRegexSafe(pattern) && pattern.length <= 100 &&
+    !/[{}]|\)[+*?]|\(\?|\\[1-9k]/.test(pattern) &&
+    (pattern.match(/[+*?]/g) || []).length <= 1;
+}
+
+/**
  * Processes items in parallel batches
  * @param items - Array of items to process
  * @param batchSize - Number of items to process concurrently

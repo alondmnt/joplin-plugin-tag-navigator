@@ -11,6 +11,8 @@ export const VALIDATION_LIMITS = {
   // String length limits
   MAX_TAG_LENGTH: 200,
   MAX_QUERY_LENGTH: 10000,
+  // Saved records include formatting, display options and a filter.
+  MAX_SAVED_QUERY_LENGTH: 65536,
   MAX_FILTER_LENGTH: 1000,
   MAX_SETTING_VALUE_LENGTH: 500,
   MAX_NOTE_ID_LENGTH: 100,  // Can also be a note title
