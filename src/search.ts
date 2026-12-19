@@ -400,7 +400,7 @@ async function processQueryResults(
       clearObjectReferences(result);
     }
     groupedResults.length = 0;
-    groupedResults.push(...flattened);
+    for (const result of flattened) groupedResults.push(result);
     flattened.length = 0;
   }
 
@@ -548,8 +548,7 @@ async function getTextAndTitleByGroup(
         ? group.filter(line => line !== headingLine)
         : group;
       if (contentLines.length === 0) return 0;
-      const minLine = Math.min(...contentLines);
-      const maxLine = Math.max(...contentLines);
+      const [minLine, maxLine] = lineBounds(contentLines);
       return (minLine > 0 || maxLine < lines.length - 1) ? 3 : 0;
     });
   }
@@ -762,6 +761,16 @@ function extractTagsPerGroup(
  *                        Receives the normalized text and original line number.
  * @returns The normalized text.
 */
+function lineBounds(lines: number[]): [number, number] {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const line of lines) {
+    min = Math.min(min, line);
+    max = Math.max(max, line);
+  }
+  return [min, max];
+}
+
 export function normalizeIndentation(
   noteText: string[],
   groupLines: number[],
@@ -890,8 +899,8 @@ function sortSectionsWithinResult(
     }
 
     // Break ties using minimum line number
-    const aMinLine = Math.min(...result.lineNumbers[aIndex]);
-    const bMinLine = Math.min(...result.lineNumbers[bIndex]);
+    const aMinLine = lineBounds(result.lineNumbers[aIndex])[0];
+    const bMinLine = lineBounds(result.lineNumbers[bIndex])[0];
     return aMinLine - bMinLine;
   });
 
@@ -1016,6 +1025,6 @@ export function sortResults<T extends SortableItem>(
     }
 
     // Break ties using minimum line number
-    return (Math.min(...a.lineNumbers[0]) - Math.min(...b.lineNumbers[0]));
+    return (lineBounds(a.lineNumbers[0])[0] - lineBounds(b.lineNumbers[0])[0]);
   });
 }
