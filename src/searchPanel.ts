@@ -7,7 +7,8 @@ import { TagSettings, getTagSettings, queryEnd, queryStart, getResultSettings, g
 import {
   CHECKBOX_STATES, checkboxClasses, checkboxLineRegex, defaultTagCss, escapeHtml, escapeRegex, tagClasses,
 } from './utils';
-import { GroupedResult, Query, QueryRecord, runSearch, sortResults } from './search';
+import { GroupedResult, Query, QueryRecord, runSearch, sortResults, resultMarkdownContext } from './search';
+import { codeBlocks, excerptCodeLines, MarkdownContext, mathBlockLines, replaceOutsideLiteralSpans } from './resultMarkdown';
 import { NoteDatabase, processNote } from './db';
 import { validatePanelMessage, ValidationError, VALIDATION_LIMITS, validateQuery as validatePanelQuery } from './validation';
 import { clearObjectReferences, clearApiResponse, createManagedTimeout } from './memory';
@@ -32,8 +33,6 @@ const md = new MarkdownIt({
 export const REGEX = {
   findQuery: new RegExp(`[\n]*${queryStart}([\\s\\S]*?)${queryEnd}`),
   wikiLink: /\[\[([^\]]+)\]\]/g,
-  codeBlock: /(```[^`]*```)/g,
-  backtickContent: /(`[^`]*`)/,
   heading: /^(#{1,6})\s+(.*)$/,
   checkboxPrefix: /^\s*- \[[x\s@\?!~]\]\s*/,
   checkboxState: /^(\s*- \[)[x\s@\?!~](\])/g,
@@ -863,127 +862,73 @@ export function renderCheckboxes(text: string): string {
  * @param contextExpansionStep - Lines per expansion level (0 = disabled)
  * @returns Processed results with HTML content
  */
-function renderHTML(groupedResults: GroupedResult[], tagRegex: RegExp, resultMarker: boolean, colorTodos: boolean, contextExpansionStep: number = 0): GroupedResult[] {
-  // Helper function to process a single section of text into HTML
-  const processSection = (section: string): string => {
-    let processedSection = normalizeHeadingLevel(section);
-    processedSection = formatFrontMatter(processedSection);
-
-    if (resultMarker) {
-      const blocks = splitCodeBlocks(processedSection);
-      processedSection = blocks.map((block, index) => {
-        if (index % 2 === 1) return block;
-        const lines = block.split('\n');
-        return lines.map((line, lineNumber) =>
-          replaceOutsideBackticks(line, tagRegex, (match) => {
-            const normalizedMatch = match.trim();
-            return `<span class="${tagClasses(normalizedMatch || match, 'itags-search-renderedTag')}" data-line-number="${lineNumber}">${match}</span>`;
-          })
-        ).join('\n');
-      }).join('\n');
-      // Clear blocks array to prevent memory leaks
-      blocks.length = 0;
+export function renderHTML(groupedResults: GroupedResult[], tagRegex: RegExp, resultMarker: boolean, colorTodos: boolean, contextExpansionStep: number = 0): GroupedResult[] {
+  const processSection = (section: string, sourceLines: number[], context?: MarkdownContext): string => {
+    const lines = formatFrontMatter(section).split('\n');
+    const clean = lines.map(line => line.replace(/\u200B[\u2060\u2061]/g, ''));
+    const literalLines = excerptCodeLines(sourceLines, context);
+    const code = new Set<number>(literalLines.keys());
+    // Protect blocks recognised in the excerpt too, including fences with
+    // arbitrary delimiters. Expansion markers must not affect recognition.
+    for (const block of codeBlocks(clean.map((line, i) => literalLines.has(i) ? '' : line).join('\n'))) {
+      for (let i = block.map[0]; i < block.map[1]; i++) code.add(i);
+      if (block.type === 'fence') {
+        lines[block.map[0]] = clean[block.map[0]];
+        const last = block.map[1] - 1;
+        if (/^\s*(?:```+|~~~+)\s*$/.test(clean[last])) lines[last] = clean[last];
+      }
     }
-
-    processedSection = processedSection
-      .replace(REGEX.wikiLink, (_, title) => '<a href="' + escapeHtml(title) + '">' + escapeHtml(title) + '</a>');
-    if (colorTodos) {
-      processedSection = renderCheckboxes(processedSection);
+    const math = mathBlockLines(clean, code);
+    const output: string[] = [];
+    let literal: string[] = [];
+    const flushCode = () => {
+      if (!literal.length) return;
+      // Source indentation may have disappeared or the excerpt may begin
+      // halfway through a block. Render those lines as literal code instead
+      // of guessing their syntax from the normalized indentation.
+      output.push('', '<pre><code>' + literal.join('\n') + '</code></pre>', '');
+      literal = [];
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const originalCode = literalLines.get(i);
+      if (originalCode !== undefined) {
+        const marker = lines[i].match(/\u200B[\u2060\u2061]$/)?.[0] ?? '';
+        literal.push(escapeHtml(originalCode) + marker);
+        continue;
+      }
+      flushCode();
+      if (code.has(i) || math.has(i) || context?.math.has(sourceLines[i])) {
+        output.push(lines[i]);
+        continue;
+      }
+      let line = lines[i].replace(REGEX.heading, '### $2');
+      if (resultMarker) {
+        line = replaceOutsideLiteralSpans(line, value => value.replace(tagRegex, match => {
+          const normalizedMatch = match.trim();
+          return `<span class="${tagClasses(normalizedMatch || match, 'itags-search-renderedTag')}" data-line-number="${i}">${match}</span>`;
+        }));
+      }
+      line = line.replace(REGEX.wikiLink, (_, title) => '<a href="' + escapeHtml(title) + '">' + escapeHtml(title) + '</a>');
+      if (colorTodos) line = renderCheckboxes(line).replace(/\n$/, '');
+      output.push(line);
     }
-    let html = md.render(processedSection);
-    // Replace markers (Unicode) with HTML spans for CSS styling
+    flushCode();
+    let html = md.render(output.join('\n'));
     html = html.replace(REGEX.contextMarker, '<span class="itags-context-marker"></span>');
     html = html.replace(REGEX.coreMarker, '<span class="itags-core-marker"></span>');
     return html;
   };
 
   for (const group of groupedResults) {
-    // Render core text
-    group.html = group.text.map(processSection);
-
-    // Render expanded levels if context expansion is enabled
+    const context = resultMarkdownContext.get(group);
+    group.html = group.text.map((section, i) => processSection(section, group.lineNumbers[i], context));
     if (contextExpansionStep > 0 && group.textExpanded) {
-      group.htmlExpanded = group.textExpanded.map((sectionLevels: string[]) =>
-        sectionLevels.map(processSection)
+      group.htmlExpanded = group.textExpanded.map((levels, i) =>
+        levels.map((section, level) => processSection(section, group.lineNumbersExpanded?.[i]?.[level] ?? [], context))
       );
     }
   }
   return groupedResults;
-}
-
-/**
- * Splits text into code and non-code blocks
- * @param text - Text to split
- * @returns Array of text segments alternating between non-code and code blocks
- */
-function splitCodeBlocks(text: string): string[] {
-  // Split by triple backticks, preserving the delimiters
-  return text.split(REGEX.codeBlock);
-}
-
-/**
- * Replaces or processes hashtags outside of backtick code blocks
- * @param text - Text to process
- * @param tagRegex - Regular expression for matching tags
- * @param replaceValue - Replacement string or function applied to matches
- * @returns Processed text with replacements
- */
-function replaceOutsideBackticks(
-  text: string,
-  tagRegex: RegExp,
-  replaceValue: string | ((substring: string, ...args: any[]) => string)
-): string {
-  // Split the input by capturing backticks and content within them
-  const segments = text.split(REGEX.backtickContent);
-  let processedString = '';
-
-  segments.forEach((segment, index) => {
-    // Even indices are outside backticks; odd indices are content within backticks
-    if (index % 2 === 0) {
-      // Replace or mark the matches in this segment
-      let processedSegment: string;
-      if (typeof replaceValue === 'function') {
-        processedSegment = segment.replace(tagRegex, replaceValue);
-      } else {
-        processedSegment = segment.replace(tagRegex, replaceValue);
-      }
-      processedString += processedSegment;
-    } else {
-      // Directly concatenate segments within backticks without alteration
-      processedString += segment;
-    }
-  });
-
-  return processedString;
-}
-
-/**
- * Normalizes heading levels to be within specified bounds
- * @param text - Text containing markdown headings
- * @returns Text with normalized heading levels
- */
-function normalizeHeadingLevel(text: string): string {
-  const minHeadingLevel = 3;
-  const maxHeadingLevel = 3;
-
-  const lines = text.split('\n');
-  const processedLines = lines.map(line => {
-      const headingMatch = line.match(REGEX.heading);
-      
-      if (headingMatch) {
-          const currentHeadingLevel = headingMatch[1].length;
-          const newHeadingLevel = Math.max(currentHeadingLevel, minHeadingLevel);
-          const adjustedHeadingLevel = Math.min(newHeadingLevel, maxHeadingLevel);
-
-          // Reconstruct the heading with the new level
-          return `${'#'.repeat(adjustedHeadingLevel)} ${headingMatch[2]}`;
-      } else {
-          // If it's not a heading, return the line unchanged
-          return line;
-      }
-  });
-
-  return processedLines.join('\n');
 }
 
 /**

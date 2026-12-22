@@ -124,21 +124,22 @@ function applyStyle(doc: Document, userCss: string): void {
 }
 
 /**
- * Whether a position sits inside code, where tags are text rather than tags.
- * Matches the panel (replaceOutsideBackticks) and the preview
- * (markSkippableTextTokens), which both skip code.
+ * Whether a position sits inside code or math, where tags are text rather than tags.
+ * Matches the panel (replaceOutsideLiteralSpans) and the preview
+ * (markSkippableTextTokens), which both skip code and math.
  *
  * Every code node in Joplin's Markdown parser has "Code" in its name, and no
- * other node does, so substring matching survives parser version changes.
+ * other node does. Joplin also defines InlineMath and BlockMath nodes,
+ * including their content nodes. The ancestor walk covers nested parsers.
  * Checked against Joplin's own tree: @lezer/markdown emits CodeBlock (the
  * indented form), FencedCode, CodeInfo, CodeMark, CodeText and InlineCode, while
  * Joplin's extensions add only FrontMatter*, InlineMath*, BlockMath*, Highlight*
- * and Insert* - none of which contain "Code".
+ * and Insert*.
  */
 export function inCodeContext(state: EditorState, pos: number): boolean {
   let node = syntaxTree(state).resolveInner(pos, 1);
   while (node) {
-    if (node.name.includes('Code')) { return true; }
+    if (node.name.includes('Code') || node.name.includes('Math')) { return true; }
     node = node.parent;
   }
   return false;
@@ -152,8 +153,8 @@ export type Marker = { start: number; end: number; className: string };
  *
  * Callers say what to match and what to call it; this owns the rest, so a
  * second kind of match costs a regex and a locate function. Matches inside
- * code are skipped, since a marker there is text rather than a marker, the way
- * the panel (replaceOutsideBackticks) and the preview (markSkippableTextTokens)
+ * code or math are skipped, since a marker there is text rather than a marker, the way
+ * the panel (replaceOutsideLiteralSpans) and the preview (markSkippableTextTokens)
  * skip code too.
  *
  * No `boundary` option on the decorator: it is only an optimisation of

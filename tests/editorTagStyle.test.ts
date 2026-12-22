@@ -435,3 +435,25 @@ describe('style injection', () => {
     expect(mainDocument.getElementById(STYLE_ID)).not.toBeNull();
   });
 });
+
+test.each(['InlineMath', 'BlockMath'])('editor skips the Joplin math node family %s', name => {
+  // The host supplies these node names; define a small test grammar so this
+  // regression exercises the real syntax-tree ancestor walk without Joplin.
+  const extension = {
+    defineNodes: [name, name + 'Content'],
+    parseInline: [{
+      name,
+      parse(cx, char, pos) {
+        if (char !== 36) return -1;
+        const end = cx.slice(pos + 1, cx.end).indexOf('$');
+        if (end < 0) return -1;
+        const close = pos + end + 1;
+        return cx.addElement(cx.elt(name, pos, close + 1, [cx.elt(name + 'Content', pos + 1, close)]));
+      },
+    }],
+  };
+  const doc = '$x + #inside$ and #outside';
+  const state = EditorState.create({doc, extensions: [markdown({extensions: [extension]})]});
+  expect(inCodeContext(state, doc.indexOf('#inside'))).toBe(true);
+  expect(inCodeContext(state, doc.indexOf('#outside'))).toBe(false);
+});

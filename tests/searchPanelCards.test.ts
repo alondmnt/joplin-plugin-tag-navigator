@@ -282,7 +282,7 @@ describe('result cards: filtering from the footer', () => {
 
 describe('result cards: grouping menu', () => {
   /**
-   * normalizeHeadingLevel() renders every heading inside result content as an h3, the same
+   * The renderer normalizes every heading inside result content to an h3, the same
    * tag as the card title. The document-level fallback must tell them apart, or the most
    * prominent line of a card becomes dead to right-clicks once the title moves or goes.
    */
@@ -519,4 +519,21 @@ describe('result link sanitisation', () => {
       panel.window.close();
     }
   });
+});
+
+test('only the card title receives the card title hover style', async () => {
+  const panel = await loadPanel();
+  try {
+    panel.render('heading', [makeResult()]);
+    const dom = panel.window.document;
+    const style = dom.createElement('style');
+    style.textContent = fs.readFileSync(path.join(__dirname, '..', 'src', 'searchPanelStyle.css'), 'utf8');
+    dom.head.appendChild(style);
+    const title = panel.card().querySelector(':scope > h3');
+    const heading = panel.card().querySelector('.itags-search-resultSection h3');
+    const hoverRules = Array.from(style.sheet.cssRules as any[]).filter(rule => rule.selectorText?.includes(':hover') && rule.selectorText.includes('h3'));
+    expect(hoverRules.some(rule => title.matches(rule.selectorText.replace(':hover', '')))).toBe(true);
+    expect(hoverRules.some(rule => heading.matches(rule.selectorText.replace(':hover', '')))).toBe(false);
+    expect(panel.window.getComputedStyle(heading).fontWeight).toBe('600');
+  } finally { panel.window.close(); }
 });

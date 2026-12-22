@@ -3,6 +3,7 @@ import joplin from 'api';
 import { getResultSettings, getTagSettings, TagSettings } from './settings';
 import { NoteDatabase, ResultSet, intersectSets, unionSets } from './db';
 import { parseDateTag } from './parser';
+import { markdownContext, MarkdownContext } from './resultMarkdown';
 import { compareTagValues, sortTags, processBatch } from './utils';
 import { clearObjectReferences, clearApiResponse } from './memory';
 
@@ -73,6 +74,9 @@ export interface GroupedResult extends SortableItem {
 
 /** Cached regex patterns */
 // Keep the identity of the index entry used for a shared result, without serializing it.
+// Keep original literal content out of the serialized result and independent of section sorting.
+export const resultMarkdownContext = new WeakMap<GroupedResult, MarkdownContext>();
+
 const resultIndexes = new WeakMap<GroupedResult, NoteDatabase['notes'][string]>();
 
 export function assertResultIndex(result: GroupedResult, db: NoteDatabase): void {
@@ -414,6 +418,8 @@ async function processQueryResults(
         };
         const index = resultIndexes.get(result);
         if (index) resultIndexes.set(flattenedResult, index);
+        const markdown = resultMarkdownContext.get(result);
+        if (markdown) resultMarkdownContext.set(flattenedResult, markdown);
         flattened.push(flattenedResult);
       }
       // Clear original multi-section container arrays after extraction
@@ -472,6 +478,8 @@ async function getTextAndTitleByGroup(
   }
   clearObjectReferences(folder); // Clear final folder reference
   const lines: string[] = note.body.split('\n');
+  const markdown = markdownContext(note.body);
+  if (markdown.code.size || markdown.math.size) resultMarkdownContext.set(result, markdown);
   const [groupedLines, groupTitleLine] = await groupLines(lines, result, groupingMode);
 
   // Helper to get heading line for a group (returns null if none)
