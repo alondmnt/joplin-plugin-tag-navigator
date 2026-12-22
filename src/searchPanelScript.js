@@ -206,7 +206,8 @@ const SANITIZE_CONFIG = {
     ],
     FORBID_ATTR: ['style'],
     ALLOW_DATA_ATTR: true,
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+    // Keep relative links, and allow only the listed schemes. A hyphen is literal at the end.
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z0-9+.-]+(?:[^a-z0-9+.:-]|$))/i,
 };
 
 function highlightText(text, searchTerms, className = 'itags-search-renderedFilter') {

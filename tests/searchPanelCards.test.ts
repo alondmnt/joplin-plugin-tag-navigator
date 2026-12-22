@@ -494,3 +494,29 @@ describe('filter parsing in the panel and note view', () => {
     expect(parseFilter('a.*b "c.d"', 1, true)).toEqual(['a\\.\\*b', 'c\\.d']);
   });
 });
+
+describe('result link sanitisation', () => {
+  test.each<[string, boolean]>([
+    ['http://example.org', true],
+    ['https://example.org', true],
+    ['HtTpS://example.org', true],
+    ['MailTo:a@example.org', true],
+    ['./notes', true],
+    ['notes/42', true],
+    ['#section', true],
+    [':/' + 'a'.repeat(32), true],
+    ['custom:note', false],
+    ['custom-2:note', false],
+    ['custom+v1:note', false],
+  ])('preserves the label for %s (keep href: %s)', async (href, allowed) => {
+    const panel = await loadPanel();
+    try {
+      panel.render('heading', [makeResult({ html: ['<a href="' + href + '">label</a>'] })]);
+      const link = panel.card().querySelector('.itags-search-resultSection a');
+      expect(link.getAttribute('href')).toBe(allowed ? href : null);
+      expect(link.textContent).toBe('label');
+    } finally {
+      panel.window.close();
+    }
+  });
+});
