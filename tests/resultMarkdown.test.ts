@@ -93,7 +93,7 @@ test('backslashes inside inline code do not escape its closing backtick', () => 
   expect(tags(render('code `#inside \\` #outside'))).toEqual(['#outside']);
 });
 
-async function searchBody(body: string, query: string, panel = true) {
+async function searchBody(body: string, query: string, panel = true, grouping = 'consecutive') {
   invalidateSettingsCache();
   const note = {id:'n', title:'Example', parent_id:'folder', body, markup_language:1, is_conflict:0, updated_time:1};
   api.settings.values.mockResolvedValue({'itags.todayTag':'#today','itags.monthTag':'#month','itags.weekTag':'#week','itags.contextExpansionStep':2,'itags.ignoreCodeBlocks':true,'itags.ignoreFrontMatter':false});
@@ -101,7 +101,7 @@ async function searchBody(body: string, query: string, panel = true) {
   api.data.get.mockImplementation(async path => path[0] === 'notes' ? {...note} : {title:'Folder'});
   const db = new NoteDatabase();
   await processNote(db, note, await getTagSettings());
-  const params = {query:[[{tag:query,negated:false}]],filter:'',displayInNote:'false' as const,options:{resultGrouping:'consecutive'}};
+  const params = {query:[[{tag:query,negated:false}]],filter:'',displayInNote:'false' as const,options:{resultGrouping:grouping}};
   return panel ? runPanelSearch(db,params) : runSearch(db,params);
 }
 
@@ -196,4 +196,22 @@ test('complete source fence keeps its original content despite normalized indent
   const dom = JSDOM.fragment(results[0].htmlExpanded[0][2]);
   expect(tags(dom)).toEqual(['#real']);
   expect(dom.querySelector('pre code').textContent).toContain('#code');
+});
+
+test.each(['heading','none','consecutive','item'])('checklist note retains literal contexts (%s)', async grouping => {
+  const body = [
+    '# Test heading','','- [ ] Open task #test','- [x] Completed task #test','- [@] Ongoing task #test','- [ ] ','',
+    '## Code examples','','    #indented_code','','```python','#code_comment','print("Hello")','```','',
+    '> ~~~','> #quoted_code','> ~~~','','Inline code `#code` and a genuine #test tag.','',
+    'Inline math $x + #formula$ and a genuine #test tag.','','$$','x + #formula','$$','','---','','## Another heading','','- Parent #test','    - Child #nested'
+  ].join('\n');
+  const results = await searchBody(body, '#test', true, grouping);
+  renderHTML(results,defTagRegex,true,true,2);
+  for (const result of results) for (const [i, html] of result.html.entries()) {
+    for (const rendered of [html, ...result.htmlExpanded[i]]) {
+      const dom = JSDOM.fragment(rendered);
+      expect(tags(dom).filter(tag => /#(?:formula|quoted_code|indented_code|code_comment)/.test(tag))).toEqual([]);
+      for (const block of dom.querySelectorAll('pre code')) expect(block.textContent).not.toContain('<span');
+    }
+  }
 });

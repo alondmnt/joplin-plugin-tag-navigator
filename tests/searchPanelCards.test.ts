@@ -634,3 +634,32 @@ test('only the card title receives the card title hover style', async () => {
     expect(panel.window.getComputedStyle(heading).fontWeight).toBe('600');
   } finally { panel.window.close(); }
 });
+
+test.each([true, false])('actual renderer maps blank tasks with and without trailing whitespace (coloured=%s)', async colorTodos => {
+  const panel = await loadPanel();
+  try {
+    const { renderHTML } = require('../src/searchPanel');
+    const { defTagRegex } = require('../src/utils');
+    const marker = '\u200B\u2060';
+    const text = '- [ ] ordinary\n- [ ]\n- [ ] ';
+    const result = makeResult({
+      text: [text], lineNumbers: [[10, 11, 12]],
+      textExpanded: [[text.split('\n').map(line => line + marker).join('\n')]],
+      lineNumbersExpanded: [[[10, 11, 12]]], expandLevels: [1],
+    });
+    panel.render('heading', renderHTML([result], defTagRegex, true, colorTodos, 2));
+    const selector = colorTodos ? '.itags-search-checkbox' : 'input.task-list-item-checkbox';
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    for (const expanded of [false, true]) {
+      if (expanded) panel.card().querySelector('.itags-search-expandContext').click();
+      const controls = panel.card().querySelectorAll(selector);
+      expect(controls).toHaveLength(3);
+      controls[1].click();
+      controls[2].click();
+      expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:11,text:'- [ ]',source:' ',target:'x'});
+      expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text:'- [ ]',source:' ',target:'x'});
+      post.mockClear();
+    }
+  } finally { panel.window.close(); }
+});
