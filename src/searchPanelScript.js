@@ -1664,7 +1664,7 @@ const mappedCheckboxes = new WeakSet();
 // Preserve genuine marker characters in the source, including a terminal pair.
 function resultSectionText(result, index, expandLevel) {
     const expanded = expandLevel > 0 && result?.textExpanded?.[index]?.[expandLevel - 1];
-    return expanded ? expanded.replace(/\u200B[\u2060\u2061]$/gm, '') : result?.text?.[index];
+    return expanded ? expanded.replace(/\u200B[\u2060\u2061](?=\n|$)/g, '') : result?.text?.[index];
 }
 function addLineNumberToCheckboxes(entryEl, text) {
     const controls = entryEl.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox');
@@ -1719,9 +1719,15 @@ function addLineNumberToCheckboxes(entryEl, text) {
         // line inside a code excerpt. Do not guess if their counts disagree.
         const blankLines = tasks.filter(task => matches(task) && !task[2].trim()).length;
         const blankControls = checkboxes.filter(item => item.emptyTask).length;
+        // Native Markdown allows other list bullets and empty rendered labels
+        // (e.g. an empty HTML span), whereas our edit backend accepts dash
+        // tasks only. Require all source markers and supported task lines to
+        // account for the controls before mapping any blank label.
+        const complete = tasks.filter(matches).length === checkboxes.length &&
+            (!native || (text.match(/\[[ xX]\]/g) || []).length === checkboxes.length);
         let lineNumber = 0;
         for (const { checkbox, label, emptyTask } of checkboxes) {
-            if (!label && (!emptyTask || blankLines !== blankControls)) continue;
+            if (!label && (!emptyTask || !complete || blankLines !== blankControls)) continue;
             let match = lineNumber;
             while (match < tasks.length) {
                 const task = tasks[match];

@@ -524,12 +524,12 @@ test.each(['\u200B\u2060', '\u200B\u2061'])('blank native task in expanded conte
   } finally { panel.window.close(); }
 });
 
-test('blank tasks cannot claim an ambiguous task-shaped line inside code', async () => {
+test.each(['- [ ] ', '+ [ ] ', '- [ ] <span></span>'])('blank tasks cannot claim an ambiguous task-shaped line inside code (%s)', async task => {
   const panel = await loadPanel();
   try {
     const md = require('markdown-it')({html:true, breaks:true}).use(require('markdown-it-task-lists'), {enabled:true});
     const marker = '\u200B\u2060';
-    const expanded = '```\n- [ ] \n```\n\n- [ ] ' + marker;
+    const expanded = '<pre>\n- [ ] ' + marker + '\n</pre>\n\n' + task + marker;
     panel.render('heading', [makeResult({
       text: ['match'], html: ['<p>match</p>'], lineNumbers: [[13]],
       textExpanded: [[expanded]], htmlExpanded: [[md.render(expanded).replace(marker, '<span class="itags-context-marker"></span>')]],
@@ -548,7 +548,7 @@ test.each([false, true])('tag edit preserves actual source marker characters (ex
   const panel = await loadPanel();
   try {
     const marker = '\u200B\u2060';
-    const text = 'foo' + marker + 'bar #work' + marker;
+    const text = 'foo' + marker + '\u2028bar #work' + marker;
     const html = '<p>foo' + marker + 'bar <span class="itags-search-renderedTag" data-line-number="0">#work</span></p>';
     panel.render('heading', [makeResult({
       text: [text], html: [html], lineNumbers: [[12]],
