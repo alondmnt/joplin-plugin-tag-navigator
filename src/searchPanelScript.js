@@ -391,11 +391,15 @@ function processPanelMessage(message) {
     }
 }
 
+function firstResultLine(result) {
+    return result.lineNumbers[0].reduce((min, line) => Math.min(min, line), Infinity);
+}
+
 /** Builds a unique card key for collapse/expand state tracking. */
 function getCardKey(result) {
     const base = `${result.externalId}|${result.color || 'default'}`;
     if (resultGrouping === 'none') {
-        return `${base}|${Math.min(...result.lineNumbers[0])}`;
+        return `${base}|${firstResultLine(result)}`;
     }
     return base;
 }
@@ -996,10 +1000,7 @@ function updateResultsArea() {
             entryEl.classList.add('itags-search-resultSection');
             entryEl.dataset.expandLevel = currentLevel;  // Store for click handlers
 
-            // Use correct text based on expansion level
-            const textForLineNumbers = (currentLevel === 0 || !result.textExpanded?.[index]?.[currentLevel - 1])
-                ? result.text[index]
-                : result.textExpanded[index][currentLevel - 1];
+            const textForLineNumbers = resultSectionText(result, index, currentLevel);
             const plainText = typeof DOMPurify === 'undefined' || !DOMPurify.isSupported;
             if (plainText) {
                 entryEl.style.whiteSpace = 'pre-wrap';
@@ -1174,7 +1175,7 @@ function attachCardControls(chromeEl, result, contentContainer) {
         webviewApi.postMessage({
             name: 'openNote',
             externalId: ':/' + result.externalId,
-            line: Math.min(...result.lineNumbers[0]),
+            line: firstResultLine(result),
         });
     });
     chromeEl.insertBefore(openLink, chromeEl.firstChild);
@@ -1205,13 +1206,7 @@ function createClickHandler(result, index, plainText) {
             return result.lineNumbersExpanded[index][expandLevel - 1][localLine];
         };
 
-        // Helper to get correct text based on expansion level
-        const getText = () => {
-            if (expandLevel === 0 || !result.textExpanded?.[index]?.[expandLevel - 1]) {
-                return result.text[index];
-            }
-            return result.textExpanded[index][expandLevel - 1];
-        };
+        const getText = () => resultSectionText(result, index, expandLevel);
 
         if (event.target.matches('.task-list-item-checkbox')) {
             if (!mappedCheckboxes.has(event.target)) return;
@@ -1665,6 +1660,12 @@ function sendClearQuery() {
 // supply the same class names and data attributes, so DOM attributes alone
 // are not authority.
 const mappedCheckboxes = new WeakSet();
+// Expanded text appends exactly one display marker per nonblank line.
+// Preserve genuine marker characters in the source, including a terminal pair.
+function resultSectionText(result, index, expandLevel) {
+    const expanded = expandLevel > 0 && result?.textExpanded?.[index]?.[expandLevel - 1];
+    return expanded ? expanded.replace(/\u200B[\u2060\u2061](?=\n|$)/g, '') : result?.text?.[index];
+}
 function addLineNumberToCheckboxes(entryEl, text) {
     const controls = entryEl.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox');
     for (const control of controls) {
@@ -1700,30 +1701,44 @@ function addLineNumberToCheckboxes(entryEl, text) {
         .split('\n');
     // Only task-list controls should receive editable line mappings. A raw or
     // malformed control must not abort rendering or consume another task's line.
+    const tasks = textContent.map(line => line.match(/^\s*- \[([ xX@?!~])\]\s*(.*)$/));
     for (const selector of ['input.task-list-item-checkbox[type="checkbox"]', '.itags-search-checkbox']) {
-        let lineNumber = 0;
-        entryEl.querySelectorAll(selector).forEach(checkbox => {
-            checkbox.removeAttribute('data-line-number');
-            // Markdown-it inserts a whitespace text node before formatted labels
-            // (e.g. bold or links). Walk past whitespace, not past the task.
+        const native = selector.startsWith('input');
+        const matches = task => task && (!native || /^[ xX]$/.test(task[1]));
+        const checkboxes = Array.from(entryEl.querySelectorAll(selector), checkbox => {
+            // Markdown-it inserts whitespace before formatted labels (bold,
+            // links). Walk past whitespace, not past the task.
             let sibling = checkbox.nextSibling;
             while (sibling && !sibling.textContent?.trim()) sibling = sibling.nextSibling;
             const label = sibling?.textContent?.trim() || '';
-            const emptyColourTask = selector === '.itags-search-checkbox' &&
-                checkbox.nextSibling?.nodeType === Node.ELEMENT_NODE &&
-                !checkbox.nextSibling.textContent.trim();
-            if (!label && !emptyColourTask) return;
+            const emptyTask = !label && (native ? checkbox.closest('li.task-list-item') :
+                checkbox.nextSibling?.nodeType === Node.ELEMENT_NODE && !checkbox.nextSibling.textContent.trim());
+            return { checkbox, label, emptyTask };
+        });
+        // Empty labels cannot distinguish an actual task from a task-shaped
+        // line inside a code excerpt. Do not guess if their counts disagree.
+        const blankLines = tasks.filter(task => matches(task) && !task[2].trim()).length;
+        const blankControls = checkboxes.filter(item => item.emptyTask).length;
+        // Native Markdown allows other list bullets and empty rendered labels
+        // (e.g. an empty HTML span), whereas our edit backend accepts dash
+        // tasks only. Require all source markers and supported task lines to
+        // account for the controls before mapping any blank label.
+        const complete = tasks.filter(matches).length === checkboxes.length &&
+            (!native || (text.match(/\[[ xX]\]/g) || []).length === checkboxes.length);
+        let lineNumber = 0;
+        for (const { checkbox, label, emptyTask } of checkboxes) {
+            if (!label && (!emptyTask || !complete || blankLines !== blankControls)) continue;
             let match = lineNumber;
-            while (match < textContent.length) {
-                const task = textContent[match].match(/^\s*- \[([ xX@?!~])\]\s*(.*)$/);
-                if (task && (label ? task[2].includes(label) : task[2].trim() === '')) break;
+            while (match < tasks.length) {
+                const task = tasks[match];
+                if (matches(task) && (label ? task[2].includes(label) : task[2].trim() === '')) break;
                 match++;
             }
-            if (match === textContent.length) return;
+            if (match === tasks.length) continue;
             checkbox.setAttribute('data-line-number', match);
             mappedCheckboxes.add(checkbox);
             lineNumber = match + 1;
-        });
+        }
     }
 }
 
@@ -1789,13 +1804,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
         return result.lineNumbersExpanded[index][expandLevel - 1][localLine];
     };
 
-    // Helper to get correct text based on expansion level
-    const getText = () => {
-        if (expandLevel === 0 || !result?.textExpanded?.[index]?.[expandLevel - 1]) {
-            return result?.text?.[index];
-        }
-        return result.textExpanded[index][expandLevel - 1];
-    };
+    const getText = () => resultSectionText(result, index, expandLevel);
 
     if (commands.includes('checkboxState')) {
         if (!mappedCheckboxes.has(target)) return;

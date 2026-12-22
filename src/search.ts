@@ -785,7 +785,7 @@ function extractTagsPerGroup(
  *                        Receives the normalized text and original line number.
  * @returns The normalized text.
 */
-function lineBounds(lines: number[]): [number, number] {
+export function lineBounds(lines: number[]): [number, number] {
   let min = Infinity;
   let max = -Infinity;
   for (const line of lines) {
