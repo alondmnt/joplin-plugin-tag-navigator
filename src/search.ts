@@ -3,6 +3,7 @@ import joplin from 'api';
 import { getResultSettings, getTagSettings, TagSettings } from './settings';
 import { NoteDatabase, ResultSet, intersectSets, unionSets } from './db';
 import { parseDateTag } from './parser';
+import { rememberMarkdownContext, inheritMarkdownContext } from './resultMarkdown';
 import { compareTagValues, sortTags, processBatch } from './utils';
 import { clearObjectReferences, clearApiResponse } from './memory';
 
@@ -98,7 +99,8 @@ export const REGEX = {
 export async function runSearch(
   db: NoteDatabase,
   params: QueryRecord,
-  sourceShare = ''
+  sourceShare = '',
+  includeMarkdownContext = false
 ): Promise<GroupedResult[]> {
   const query = params.query;
   let currentNote = (await joplin.workspace.selectedNote()) || {};
@@ -114,7 +116,8 @@ export async function runSearch(
     groupingMode,
     settings,
     resultSettings.contextExpansionStep,
-    sourceShare
+    sourceShare,
+    includeMarkdownContext
   );
 
   // Sort results using options with fallbacks to global settings
@@ -278,6 +281,12 @@ function intersectResults(
   return result;
 }
 
+// Only panel rendering needs source Markdown context. Generated note views
+// continue to use the ordinary search path without extra parsing.
+export function runPanelSearch(db: NoteDatabase, params: QueryRecord): Promise<GroupedResult[]> {
+  return runSearch(db, params, '', true);
+}
+
 /**
  * Computes union of two result sets
  * @param noteDictA First result set
@@ -313,7 +322,8 @@ async function processQueryResults(
   groupingMode: string,
   tagSettings: TagSettings,
   contextExpansionStep: number = 0,
-  sourceShare = ''
+  sourceShare = '',
+  includeMarkdownContext = false
 ): Promise<GroupedResult[]> {
   const groupedResults: GroupedResult[] = [];
   if (!queryResults) return groupedResults;
@@ -381,7 +391,7 @@ async function processQueryResults(
   // Delegate 'none' to 'item' grouping; we flatten after
   const effectiveMode = groupingMode === 'none' ? 'item' : groupingMode;
   await processBatch(pendingResults, tagSettings.readBatchSize, async (colorResult) => {
-    const populated = await getTextAndTitleByGroup(colorResult, tagSettings.fullNotebookPath, effectiveMode, db, tagSettings, contextExpansionStep, sourceShare);
+    const populated = await getTextAndTitleByGroup(colorResult, tagSettings.fullNotebookPath, effectiveMode, db, tagSettings, contextExpansionStep, sourceShare, includeMarkdownContext);
     if (populated) groupedResults.push(populated);
   });
 
@@ -414,6 +424,7 @@ async function processQueryResults(
         };
         const index = resultIndexes.get(result);
         if (index) resultIndexes.set(flattenedResult, index);
+        inheritMarkdownContext(flattenedResult, result);
         flattened.push(flattenedResult);
       }
       // Clear original multi-section container arrays after extraction
@@ -442,7 +453,8 @@ async function getTextAndTitleByGroup(
   db: NoteDatabase,
   tagSettings: TagSettings,
   contextExpansionStep: number = 0,
-  sourceShare = ''
+  sourceShare = '',
+  includeMarkdownContext = false
 ): Promise<GroupedResult | null> {
   let note = await joplin.data.get(['notes', result.externalId],
     { fields: ['title', 'body', 'updated_time', 'created_time', 'user_updated_time', 'user_created_time', 'parent_id', ...(sourceShare ? ['share_id'] : [])] });
@@ -472,6 +484,7 @@ async function getTextAndTitleByGroup(
   }
   clearObjectReferences(folder); // Clear final folder reference
   const lines: string[] = note.body.split('\n');
+  if (includeMarkdownContext) rememberMarkdownContext(result, note.body, tagSettings);
   const [groupedLines, groupTitleLine] = await groupLines(lines, result, groupingMode);
 
   // Helper to get heading line for a group (returns null if none)
