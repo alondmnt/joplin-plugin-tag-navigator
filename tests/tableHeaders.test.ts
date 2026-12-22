@@ -13,3 +13,13 @@ test.each(['Country', 'A|B|C', 'A\\|B', 'C:\\Notes', 'A\\', 'A\\\\B', 'A\\*B'])(
     expect([...headers].map(cell => cell.textContent)).toEqual([display, 'Line']);
   },
 );
+
+test('line column handles an exceptionally large unsorted group', async () => {
+  const result = {
+    title: 'Large note', externalId: 'note', columns: { '#tag': '#tag' },
+    lineNumbers: [Array.from({ length: 150000 }, (_, i) => 150005 - i)],
+  };
+  const query = { options: { includeCols: 'title,line' } } as QueryRecord;
+  const [table] = await buildTable([result as any], {}, query, { spaceReplace: '_' } as TagSettings, {} as NoteViewSettings);
+  expect(JSDOM.fragment(md.render(table)).querySelector('tbody td:last-child').textContent).toBe('7');
+});

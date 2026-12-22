@@ -50,5 +50,8 @@ test('compact query size is still bounded even inside a valid envelope', async (
   expect(api.data.put).not.toHaveBeenCalled();
 });
 test('oversized saved record envelope is disabled', () => {
-  expect(loadQuery({body: queryStart + ' '.repeat(65537) + queryEnd}).displayInNote).toBe('false');
+  const json = JSON.stringify({ query: [[condition]], filter: '', displayInNote: 'table' });
+  const body = (size: number) => queryStart + json.padEnd(size, ' ') + queryEnd;
+  expect(loadQuery({body: body(65536)}).displayInNote).toBe('table');
+  expect(loadQuery({body: body(65537)}).displayInNote).toBe('false');
 });

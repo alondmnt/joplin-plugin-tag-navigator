@@ -391,11 +391,15 @@ function processPanelMessage(message) {
     }
 }
 
+function firstResultLine(result) {
+    return result.lineNumbers[0].reduce((min, line) => Math.min(min, line), Infinity);
+}
+
 /** Builds a unique card key for collapse/expand state tracking. */
 function getCardKey(result) {
     const base = `${result.externalId}|${result.color || 'default'}`;
     if (resultGrouping === 'none') {
-        return `${base}|${Math.min(...result.lineNumbers[0])}`;
+        return `${base}|${firstResultLine(result)}`;
     }
     return base;
 }
@@ -1174,7 +1178,7 @@ function attachCardControls(chromeEl, result, contentContainer) {
         webviewApi.postMessage({
             name: 'openNote',
             externalId: ':/' + result.externalId,
-            line: Math.min(...result.lineNumbers[0]),
+            line: firstResultLine(result),
         });
     });
     chromeEl.insertBefore(openLink, chromeEl.firstChild);
@@ -1221,7 +1225,7 @@ function createClickHandler(result, index, plainText) {
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: event.target.checked ? ' ' : '[xX]',
                 target: event.target.checked ? 'x' : ' ',
             });
@@ -1233,7 +1237,7 @@ function createClickHandler(result, index, plainText) {
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(event.target),
                 target: event.target.getAttribute('data-checked') === 'true' ? ' ' : 'x',
             });
@@ -1665,6 +1669,9 @@ function sendClearQuery() {
 // supply the same class names and data attributes, so DOM attributes alone
 // are not authority.
 const mappedCheckboxes = new WeakSet();
+function stripContextMarkers(text) {
+    return text.replace(/\u200B[\u2060\u2061]/g, '');
+}
 function addLineNumberToCheckboxes(entryEl, text) {
     const controls = entryEl.querySelectorAll('.task-list-item-checkbox, .itags-search-checkbox');
     for (const control of controls) {
@@ -1688,7 +1695,7 @@ function addLineNumberToCheckboxes(entryEl, text) {
         }
         return;
     }
-    const textContent = text
+    const textContent = stripContextMarkers(text)
         .replace(/\[([^\]]+)\]\(.*?\)/g, '$1')  // strip links
         .replace(/\[\[([^\]]+)\]\]/g, '$1')  // strip wikilinks
         .replace(/`([^`]+)`/g, '$1')  // strip inline code
@@ -1829,7 +1836,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(target),
                 target: ' ',
             });
@@ -1850,7 +1857,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(target),
                 target: '?',
             });
@@ -1871,7 +1878,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(target),
                 target: '@',
             });
@@ -1892,7 +1899,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(target),
                 target: '!',
             });
@@ -1913,7 +1920,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(target),
                 target: '~',
             });
@@ -1934,7 +1941,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'setCheckBox',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 source: getCheckboxState(target),
                 target: 'x',
             });
@@ -2141,7 +2148,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                         name: 'addTag',
                         externalId: result.externalId,
                         line: getFileLine(line),
-                        text: getText().split('\n')[line].trim(),
+                        text: stripContextMarkers(getText().split('\n')[line]).trim(),
                         tag: newTag,
                     });
                 }
@@ -2166,7 +2173,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                         name: 'replaceTag',
                         externalId: result.externalId,
                         line: getFileLine(line),
-                        text: getText().split('\n')[line].trim(),
+                        text: stripContextMarkers(getText().split('\n')[line]).trim(),
                         oldTag: currentTag,
                         newTag: newTag,
                     });
@@ -2211,7 +2218,7 @@ function createContextMenu(event, result=null, index=null, commands=['insertTag'
                 name: 'removeTag',
                 externalId: result.externalId,
                 line: getFileLine(line),
-                text: getText().split('\n')[line].trim(),
+                text: stripContextMarkers(getText().split('\n')[line]).trim(),
                 tag: currentTag,
             });
             removeContextMenu(contextMenu);

@@ -471,6 +471,40 @@ test('blank coloured task remains editable', async () => {
   } finally { panel.window.close(); }
 });
 
+test('large unsorted result group supports card keys and opening the note', async () => {
+  const panel = await loadPanel();
+  try {
+    panel.window.eval("resultGrouping = 'none'");
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    const lines = Array.from({ length: 150000 }, (_, i) => 150005 - i);
+    panel.render('heading', [makeResult({ lineNumbers: [lines] })]);
+    expect(panel.card().querySelector('[data-card-key]').getAttribute('data-card-key')).toBe('a'.repeat(32) + '|default|6');
+    panel.card().querySelector(':scope > h3 span').click();
+    expect(post).toHaveBeenCalledWith({ name: 'openNote', externalId: ':/' + 'a'.repeat(32), line: 6 });
+  } finally { panel.window.close(); }
+});
+
+test.each(['\u200B\u2060', '\u200B\u2061'])('blank coloured task in expanded context maps without markers (%s)', async marker => {
+  const panel = await loadPanel();
+  try {
+    const { renderCheckboxes } = require('../src/searchPanel');
+    const md = require('markdown-it')({html:true, breaks:true});
+    const expanded = '- [ ] ' + marker;
+    panel.render('heading', [makeResult({
+      text: ['match'], html: ['<p>match</p>'], lineNumbers: [[13]],
+      textExpanded: [[expanded]], htmlExpanded: [[md.render(renderCheckboxes(expanded)).replace(marker, '<span class="itags-context-marker"></span>')]],
+      lineNumbersExpanded: [[[12]]], expandLevels: [1],
+    })]);
+    panel.card().querySelector('.itags-search-expandContext').click();
+    const checkbox = panel.card().querySelector('.itags-search-checkbox');
+    const post = jest.fn();
+    panel.window.webviewApi.postMessage = post;
+    checkbox.click();
+    expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text:'- [ ]',source:' ',target:'x'});
+  } finally { panel.window.close(); }
+});
+
 describe('filter parsing in the panel and note view', () => {
   const { parseFilter } = require('../src/noteView');
   let panel: Panel;

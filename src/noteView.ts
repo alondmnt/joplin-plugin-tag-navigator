@@ -2,7 +2,7 @@ import joplin from 'api';
 import { getTagSettings, TagSettings, queryStart, queryEnd, resultsStart, resultsEnd, NoteViewSettings, getNoteViewSettings, getResultSettings, ResultSettings } from './settings';
 import { escapeRegex, isFilterRegexSafe } from './utils';
 import { formatFrontMatter, loadQuery, QueryRecord, REGEX as REGEX_SEARCH } from './searchPanel';
-import { GroupedResult, runSearch, normalizeIndentation, sortResults, assertResultIndex } from './search';
+import { GroupedResult, runSearch, normalizeIndentation, sortResults, assertResultIndex, lineBounds } from './search';
 import { NoteDatabase } from './db';
 import { processResultsForKanban, buildKanban, sortKanbanItems } from './kanban';
 import { clearObjectReferences, clearApiResponse } from './memory';
@@ -668,7 +668,7 @@ export async function buildTable(
       } else if (column === 'notebook') {
         row += ` ${result.notebook} |`;
       } else if (column === 'line') {
-        row += ` ${result.lineNumbers.map(line => Math.min(...line) + 1).join(', ')} |`;
+        row += ` ${result.lineNumbers.map(line => lineBounds(line)[0] + 1).join(', ')} |`;
       } else if (column === 'modified') {
         row += ` ${new Date(result.updatedTime).toISOString().replace('T', ' ').slice(0, 19)} |`;
       } else if (column === 'created') {
