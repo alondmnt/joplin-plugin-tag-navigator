@@ -206,7 +206,8 @@ const SANITIZE_CONFIG = {
     ],
     FORBID_ATTR: ['style'],
     ALLOW_DATA_ATTR: true,
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+    // Keep relative links, and allow only the listed schemes. A hyphen is literal at the end.
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z0-9+.-]+(?:[^a-z0-9+.:-]|$))/i,
 };
 
 function highlightText(text, searchTerms, className = 'itags-search-renderedFilter') {
@@ -655,23 +656,16 @@ function containsFilter(target, filter, min_chars=1, otherTarget='') {
     }
 }
 
+/** Split words and quoted phrases using the same rules as noteView.parseFilter. */
 function parseFilter(filter, min_chars=1) {
-    // Split filter into words and quoted phrases
-    const regex = /"([^"]+)"/g;
-    let match;
     const quotes = [];
-    while ((match = regex.exec(filter)) !== null) {
-        quotes.push(match[1].toLowerCase());
-        filter = filter.replace(match[0], '');
-    }
-    const words = filter.replace('"', '').toLowerCase()
+    const remaining = filter.replace(/"([^"]*)"/g, (_, phrase) => {
+        if (phrase) quotes.push(phrase.toLowerCase());
+        return ' ';
+    });
+    return remaining.replace(/"/g, '').toLowerCase()
         .split(' ').filter(word => word.length >= min_chars)
         .concat(quotes);
-    
-    // Clear quotes array to help GC
-    quotes.length = 0;
-    
-    return words;
 }
 
 function updatePanelSettings(message) {

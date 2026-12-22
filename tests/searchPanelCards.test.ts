@@ -470,3 +470,53 @@ test('blank coloured task remains editable', async () => {
     expect(post).toHaveBeenCalledWith({name:'setCheckBox',externalId:'a'.repeat(32),line:12,text:text.trim(),source:' ',target:'x'});
   } finally { panel.window.close(); }
 });
+
+describe('filter parsing in the panel and note view', () => {
+  const { parseFilter } = require('../src/noteView');
+  let panel: Panel;
+  beforeAll(async () => { panel = await loadPanel(); });
+  afterAll(() => panel.window.close());
+
+  test.each<[string, number, string[]]>([
+    ['hello world', 1, ['hello', 'world']],
+    ['"Hello world" test', 1, ['test', 'hello world']],
+    ['"one two" "three four"', 1, ['one two', 'three four']],
+    ['hello "" world', 1, ['hello', 'world']],
+    ['hello "world', 1, ['hello', 'world']],
+    ['a !Skip "x" "" "More words"', 2, ['!skip', 'x', 'more words']],
+    ['a.*b "c.d"', 1, ['a.*b', 'c.d']],
+  ])('parses %s', (filter, min, expected) => {
+    expect(parseFilter(filter, min)).toEqual(expected);
+    expect(panel.window.parseFilter(filter, min)).toEqual(expected);
+  });
+
+  test('the note view can escape literal filter terms', () => {
+    expect(parseFilter('a.*b "c.d"', 1, true)).toEqual(['a\\.\\*b', 'c\\.d']);
+  });
+});
+
+describe('result link sanitisation', () => {
+  test.each<[string, boolean]>([
+    ['http://example.org', true],
+    ['https://example.org', true],
+    ['HtTpS://example.org', true],
+    ['MailTo:a@example.org', true],
+    ['./notes', true],
+    ['notes/42', true],
+    ['#section', true],
+    [':/' + 'a'.repeat(32), true],
+    ['custom:note', false],
+    ['custom-2:note', false],
+    ['custom+v1:note', false],
+  ])('preserves the label for %s (keep href: %s)', async (href, allowed) => {
+    const panel = await loadPanel();
+    try {
+      panel.render('heading', [makeResult({ html: ['<a href="' + href + '">label</a>'] })]);
+      const link = panel.card().querySelector('.itags-search-resultSection a');
+      expect(link.getAttribute('href')).toBe(allowed ? href : null);
+      expect(link.textContent).toBe('label');
+    } finally {
+      panel.window.close();
+    }
+  });
+});

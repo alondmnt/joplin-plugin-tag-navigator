@@ -49,12 +49,16 @@ afterEach(() => { jest.useRealTimers(); });
 afterAll(() => { jest.restoreAllMocks(); });
 
 /** Mounts the content script and routes editor.execCommand across a serialised API boundary. */
-function editorFor(marked: string, anchor = marked.indexOf('|')) {
+function editorFor(marked: string, anchor?: number) {
+  const head = marked.indexOf('|');
+  if (head === -1 || head !== marked.lastIndexOf('|')) {
+    throw new Error('Expected exactly one cursor marker');
+  }
   const commands: Record<string, (...args: any[]) => any> = {};
   const editor = {
     state: EditorState.create({
-      doc: marked.replace('|', ''),
-      selection: { anchor, head: marked.indexOf('|') },
+      doc: marked.slice(0, head) + marked.slice(head + 1),
+      selection: { anchor: anchor ?? head, head },
     }),
     dispatch: jest.fn((transaction: Transaction) => { editor.state = transaction.state; }),
     focus: jest.fn(),
@@ -168,5 +172,23 @@ describe('Replace date tags in current lines', () => {
     expect(joplin.views.dialogs.showMessageBox).toHaveBeenCalledWith(
       'No date tags found to replace in the current line(s).',
     );
+  });
+});
+
+describe('editor cursor fixture', () => {
+  test.each(['abc', 'a|b|c'])('rejects invalid markers in %s', marked => {
+    expect(() => editorFor(marked)).toThrow('Expected exactly one cursor marker');
+  });
+
+  test.each<[string, number]>([['|abc', 0], ['a|bc', 1], ['abc|', 3]])(
+    'places the cursor in %s', (marked, head) => {
+      const { state } = editorFor(marked);
+      expect(state.doc.toString()).toBe('abc');
+      expect(state.selection.main).toMatchObject({ anchor: head, head });
+    },
+  );
+
+  test('preserves an explicit selection anchor', () => {
+    expect(editorFor('ab|c', 0).state.selection.main).toMatchObject({ anchor: 0, head: 2 });
   });
 });
