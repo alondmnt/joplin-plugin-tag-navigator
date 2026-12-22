@@ -375,6 +375,13 @@ export function renderResultMarkdown(
       }
     }
     let line = paintLine(lines[i], ranges, i, options).replace(/^(#{1,6})\s+(.*)$/, '### $2');
+    // Markdown-it drops the trailing space from an empty native task, so
+    // its task-list plugin otherwise never emits a checkbox. Supply a
+    // display-only blank label; the source text and line mapping stay exact.
+    if (/^\s*- \[([ xX@?!~])\][ \t]*$/.test(line)) {
+      if (options.colorTodos) line = line.trimEnd() + ' ';
+      else if (/^\s*- \[[ xX]\][ \t]*$/.test(line)) line = line.trimEnd() + ' &nbsp;';
+    }
     line += markers[i];
     if (options.colorTodos) line = renderCheckboxes(line).replace(/\n$/, '');
     output.push(line);
