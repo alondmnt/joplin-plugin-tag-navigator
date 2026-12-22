@@ -156,3 +156,44 @@ test('ordinary search avoids panel-specific source Markdown classification', asy
     expect(spy).toHaveBeenCalledTimes(1);
   } finally { spy.mockRestore(); }
 });
+
+test('math delimiter cannot manufacture a start-of-line tag boundary', () => {
+  expect(tags(render('formula $x$#notatag and #real'))).toEqual(['#real']);
+});
+
+test.each([
+  ['outside `code\n#inside` #real', [1]],
+  ['outside $x +\n#inside y$ #real', [1]],
+])('clipped multiline inline literals retain source boundaries: %s', (body, indices) => {
+  const { rememberMarkdownContext } = require('../src/resultMarkdown');
+  const { normalizeIndentation } = require('../src/search');
+  const result = { text: [normalizeIndentation(body.split('\n'), indices)], lineNumbers: [indices] } as GroupedResult;
+  rememberMarkdownContext(result, body, {});
+  expect(tags(JSDOM.fragment(renderHTML([result], defTagRegex, true, true)[0].html[0]))).toEqual(['#real']);
+});
+
+test('disconnected source lines cannot manufacture a math span', () => {
+  const { rememberMarkdownContext } = require('../src/resultMarkdown');
+  const body = 'one $x #real\n\n#fruit y$ #real';
+  const result = { text: ['one $x #real\n#fruit y$ #real'], lineNumbers: [[0, 2]] } as GroupedResult;
+  rememberMarkdownContext(result, body, {});
+  expect(tags(JSDOM.fragment(renderHTML([result], defTagRegex, true, true)[0].html[0]))).toEqual(['#real','#fruit','#real']);
+});
+
+test('expanded ordinary horizontal rule is not interpreted as frontmatter', async () => {
+  const results = await searchBody('Intro\n\n---\nWorking\n#real\n\n---\nOutro', '#real');
+  renderHTML(results, defTagRegex, true, true, 2);
+  for (const html of results[0].htmlExpanded[0]) {
+    const dom = JSDOM.fragment(html);
+    expect(tags(dom)).toEqual(['#real']);
+    expect(dom.querySelector('pre')).toBeNull();
+  }
+});
+
+test('complete source fence keeps its original content despite normalized indentation', async () => {
+  const results = await searchBody('  ~~~\n    ~~~\n  #code\n  ~~~\n#real', '#real');
+  renderHTML(results, defTagRegex, true, true, 2);
+  const dom = JSDOM.fragment(results[0].htmlExpanded[0][2]);
+  expect(tags(dom)).toEqual(['#real']);
+  expect(dom.querySelector('pre code').textContent).toContain('#code');
+});

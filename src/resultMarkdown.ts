@@ -28,24 +28,27 @@ function codeBlocks(tokens) {
   return tokens.filter(token => token.type === 'code_block' || token.type === 'fence');
 }
 
-type SourceCodeLine = { text: string; block: { start: number; end: number; fenced: boolean } };
+type Range = { start: number; end: number };
+type SourceCodeLine = { text: string; block: { start: number; end: number; fenced: boolean; token: any } };
 interface MarkdownContext {
   code: Map<number, SourceCodeLine>;
   math: Set<number>;
+  inline: Map<number, { length: number; ranges: Range[] }>;
 }
 
 function markdownContext(text: string, tagSettings: TagSettings): MarkdownContext {
   const code = new Map<number, SourceCodeLine>();
-  if (!/^(?: {0,3}\t| {4})|`{3}|~{3}|\$\$/m.test(text)) return { code, math: new Set() };
-  const rawLines = text.split('\n');
+  if (!/^(?: {0,3}\t| {4})|`|~{3}|\$|---/m.test(text)) return { code, math: new Set(), inline: new Map() };
+  const rawLines = text.split('\n').map(line => line.replace(/\r$/, ''));
   const matter = getMatterRange(rawLines, tagSettings, { force: true });
   // YAML is a separate syntax, not an indented CommonMark block.
   const markdownLines = rawLines.map((line, i) =>
     matter && i >= matter.startLine && i <= matter.endLine ? '' : line);
-  for (const token of codeBlocks(md.parse(markdownLines.join('\n'), {}))) {
+  const tokens = md.parse(markdownLines.join('\n'), {});
+  for (const token of codeBlocks(tokens)) {
     const [start, end] = token.map;
     const fenced = token.type === 'fence';
-    const block = { start, end, fenced };
+    const block = { start, end, fenced, token };
     const content = token.content.split('\n');
     for (let i = start; i < end; i++) {
       const text = fenced
@@ -54,15 +57,27 @@ function markdownContext(text: string, tagSettings: TagSettings): MarkdownContex
       code.set(i, { text, block });
     }
   }
-  return { code, math: mathBlockLines(markdownLines, new Set(code.keys())) };
+  if (matter) {
+    const token = md.parse('```yaml\n```', {})[0];
+    token.content = rawLines.slice(matter.startLine + 1, matter.endLine).join('\n') + '\n';
+    const block = { start: matter.startLine, end: matter.endLine + 1, fenced: true, token };
+    for (let i = block.start; i < block.end; i++) code.set(i, { text: rawLines[i], block });
+  }
+  const math = mathBlockLines(markdownLines, new Set(code.keys()));
+  const inline = new Map<number, { length: number; ranges: Range[] }>();
+  for (const [line, ranges] of inlineRanges(markdownLines, tokens)) {
+    if (!code.has(line) && !math.has(line)) inline.set(line, { length: rawLines[line].length, ranges });
+  }
+  return { code, math, inline };
 }
 
 // Complete source fences keep their normal Markdown rendering. An indented
 // block or a clipped fence needs literal rendering even if the excerpt no
 // longer has identifiable code syntax.
-function excerptCodeLines(sourceLines: number[], context?: MarkdownContext): Map<number, string> {
+function excerptCodeLines(sourceLines: number[], context?: MarkdownContext) {
   const literal = new Map<number, string>();
-  if (!context?.code.size) return literal;
+  const fences = new Map<number, { end: number; html: string }>();
+  if (!context?.code.size) return { literal, fences };
   const complete = new Map<SourceCodeLine['block'], boolean>();
   for (let i = 0; i < sourceLines.length; i++) {
     const line = context.code.get(sourceLines[i]);
@@ -75,18 +90,23 @@ function excerptCodeLines(sourceLines: number[], context?: MarkdownContext): Map
         whole = sourceLines[offset + j - block.start] === j;
       }
       complete.set(block, whole);
+      if (whole) fences.set(offset, {
+        end: offset + block.end - block.start,
+        html: md.renderer.render([block.token], md.options, {}),
+      });
     }
-    if (!complete.get(block)) literal.set(i, line.text);
+    literal.set(i, line.text);
   }
-  return literal;
+  return { literal, fences };
 }
 
 // A math block uses paired $$ on the same line or across lines. Unclosed
 // delimiters and ordinary currency are not math. Code is classified first.
-function mathBlockLines(lines: string[], code: Set<number>): Set<number> {
+function mathBlockLines(lines: string[], code: Set<number>, sourceLines?: number[]): Set<number> {
   const math = new Set<number>();
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
+    if (sourceLines && i > 0 && sourceLines[i] !== sourceLines[i - 1] + 1) start = -1;
     if (code.has(i)) {
       start = -1;
       continue;
@@ -109,7 +129,7 @@ function mathBlockLines(lines: string[], code: Set<number>): Set<number> {
 // Pair runs of the same length (including multi-backtick code spans). Dollar
 // runs must have non-whitespace interiors, and a closing single dollar before
 // a digit is currency rather than math, as in Joplin's Markdown renderer.
-function replaceOutsideLiteralSpans(text: string, replace: (value: string, offset: number) => string): string {
+function literalSpans(text: string): Array<Range & { math: boolean }> {
   const delimiters = [...text.matchAll(/`+|\$+/g)].map(match => {
     let start = match.index;
     while (start > 0 && text[start - 1] === '\\') start--;
@@ -122,8 +142,7 @@ function replaceOutsideLiteralSpans(text: string, replace: (value: string, offse
     closing[i] = next.get(delim) ?? -1;
     if (delim[0] === '`' || !escaped) next.set(delim, i);
   }
-  let output = '';
-  let offset = 0;
+  const spans: Array<Range & { math: boolean }> = [];
   for (let i = 0; i < delimiters.length; i++) {
     const open = delimiters[i];
     const j = closing[i];
@@ -135,11 +154,79 @@ function replaceOutsideLiteralSpans(text: string, replace: (value: string, offse
         (open.value.length > 2 || startPos === endPos ||
         /\s/.test(text[startPos]) || /\s/.test(text[endPos - 1]) ||
         (open.value === '$' && /[0-9]/.test(text[endPos + 1] ?? '')))) continue;
-    output += replace(text.slice(offset, open.index), offset) + text.slice(open.index, endPos + end.value.length);
-    offset = endPos + end.value.length;
+    spans.push({ start: open.index, end: endPos + end.value.length, math: open.value[0] === '$' });
     i = j;
   }
-  return output + replace(text.slice(offset), offset);
+  return spans;
+}
+
+// Reuse parser paragraph boundaries; preserve positions in the physical lines,
+// not the normalized inline token text. Source gaps cannot form math spans.
+function inlineRanges(lines: string[], tokens, sourceLines?: number[]): Map<number, Range[]> {
+  const ends = new Map<number, number>();
+  for (const token of tokens) {
+    if (token.type === 'inline' && token.map) ends.set(token.map[0], token.map[1]);
+  }
+  const ranges = new Map<number, Range[]>();
+  for (let i = 0; i < lines.length;) {
+    const end = Math.max(i + 1, Math.min(lines.length, ends.get(i) ?? i + 1));
+    const chunk = lines.slice(i, end);
+    const offsets = [0];
+    const gaps = [0];
+    for (let j = 0; j < chunk.length; j++) {
+      offsets.push(offsets[j] + chunk[j].length + 1);
+      gaps.push(gaps[j] + (sourceLines && j > 0 && sourceLines[i+j] !== sourceLines[i+j-1]+1 ? 1 : 0));
+    }
+    let first = 0;
+    for (const span of literalSpans(chunk.join('\n'))) {
+      while (offsets[first + 1] <= span.start) first++;
+      let last = first;
+      while (offsets[last + 1] < span.end) last++;
+      if (gaps[last+1] !== gaps[first+1]) continue;
+      for (let j = first; j <= last; j++) {
+        const range = { start: Math.max(0, span.start - offsets[j]), end: Math.min(chunk[j].length, span.end - offsets[j]) };
+        if (range.end <= range.start) continue;
+        const row = ranges.get(i+j) ?? [];
+        row.push(range);
+        ranges.set(i+j, row);
+      }
+    }
+    i = end;
+  }
+  return ranges;
+}
+
+// Match against the whole line, never a substring with a false start-of-line
+// boundary. Merge the two sets of literal ranges and apply nonoverlapping edits.
+function paintLine(line: string, ranges: Range[], lineNumber: number, options: RenderOptions): string {
+  const sorted = ranges.sort((a, b) => a.start - b.start);
+  const edits: Array<Range & { text: string }> = [];
+  const collect = (pattern: RegExp, render: (match: RegExpMatchArray) => string) => {
+    // Use matchAll on a cloned regex so lastIndex stays local to this line.
+    const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
+    let rangeIndex = 0;
+    for (const match of line.matchAll(re)) {
+      const start = match.index, end = start + match[0].length;
+      while (rangeIndex < sorted.length && sorted[rangeIndex].end <= start) rangeIndex++;
+      if (rangeIndex < sorted.length && sorted[rangeIndex].start < end) continue;
+      if (!match[0].length) continue;
+      edits.push({ start, end, text: render(match) });
+      if (!pattern.global) break;
+    }
+  };
+  if (options.resultMarker) collect(options.tagRegex, match => {
+    const tag = match[0].trim() || match[0];
+    return `<span class="${tagClasses(tag, 'itags-search-renderedTag')}" data-line-number="${lineNumber}">${match[0]}</span>`;
+  });
+  collect(/\[\[([^\]]+)\]\]/g, match => '<a href="' + escapeHtml(match[1]) + '">' + escapeHtml(match[1]) + '</a>');
+  edits.sort((a, b) => a.start - b.start);
+  let output = '', offset = 0;
+  for (const edit of edits) {
+    if (edit.start < offset) continue;
+    output += line.slice(offset, edit.start) + edit.text;
+    offset = edit.end;
+  }
+  return output + line.slice(offset);
 }
 
 /**
@@ -221,8 +308,7 @@ const contexts = new WeakMap<object, MarkdownContext>();
 
 export function rememberMarkdownContext(result: object, body: string, settings: TagSettings): void {
   const context = markdownContext(body, settings);
-  if (context.code.size || context.math.size) contexts.set(result, context);
-  else contexts.delete(result);
+  contexts.set(result, context);
 }
 
 export function inheritMarkdownContext(result: object, original: object): void {
@@ -243,31 +329,30 @@ export function renderResultMarkdown(
   const markers: string[] = [];
   const clean = section.split('\n').map((line, i) => {
     markers[i] = expanded ? line.match(markerPattern)?.[0] ?? '' : '';
-    return markers[i] ? line.slice(0, -markers[i].length) : line;
+    return (markers[i] ? line.slice(0, -markers[i].length) : line).replace(/\r$/, '');
   });
-  const lines = formatFrontMatter(clean.join('\n')).split('\n');
-  const literalLines = excerptCodeLines(sourceLines, context);
+  const lines = context ? clean : formatFrontMatter(clean.join('\n')).split('\n');
+  const { literal: literalLines, fences } = excerptCodeLines(sourceLines, context);
   const tokens = md.parse(lines.map((line, i) => literalLines.has(i) ? '' : line).join('\n'), {});
   const code = new Set<number>(literalLines.keys());
   for (const block of codeBlocks(tokens)) {
     for (let i = block.map[0]; i < block.map[1]; i++) code.add(i);
   }
-  const math = mathBlockLines(lines, code);
+  const math = context ? new Set<number>() : mathBlockLines(lines, code, sourceLines);
   const protectedLine = (i: number) => code.has(i) || math.has(i) || context?.math.has(sourceLines[i]);
 
-  // A multi-line inline token is one paragraph, not independent physical
-  // lines. This prevents a code span crossing a newline from being painted.
-  const paragraphEnds = new Map<number, number>();
-  for (const token of tokens) {
-    if (token.type === 'inline' && token.map && token.map[1] > token.map[0] + 1) {
-      paragraphEnds.set(token.map[0], token.map[1]);
-    }
-  }
+  const literalRanges = context ? new Map<number, Range[]>() : inlineRanges(lines, tokens, sourceLines);
   const output: string[] = [];
   for (let i = 0; i < lines.length;) {
+    const fence = fences.get(i);
+    if (fence) {
+      output.push('', fence.html, '');
+      i = fence.end;
+      continue;
+    }
     if (literalLines.has(i)) {
       const literal: string[] = [];
-      while (literalLines.has(i)) literal.push(escapeHtml(literalLines.get(i++)));
+      while (literalLines.has(i) && !fences.has(i)) literal.push(escapeHtml(literalLines.get(i++)));
       // Explicit literal rendering is necessary when excerpting has removed
       // the source indentation or clipped a fenced block.
       output.push('', '<pre><code>' + literal.join('\n') + '</code></pre>', '');
@@ -279,33 +364,22 @@ export function renderResultMarkdown(
       output.push(lines[i++]);
       continue;
     }
-    let end = i + 1;
-    const paragraphEnd = paragraphEnds.get(i) ?? end;
-    while (end < paragraphEnd && !protectedLine(end)) end++;
-    const prose = lines.slice(i, end).map(line => line.replace(/^(#{1,6})\s+(.*)$/, '### $2')).join('\n');
-    let previousOffset = 0;
-    let sourceLine = i;
-    const painted = replaceOutsideLiteralSpans(prose, (value, offset) => {
-      // Offsets advance monotonically, so calculating physical line numbers
-      // is linear even with many inline delimiters.
-      for (let j = previousOffset; j < offset; j++) if (prose[j] === '\n') sourceLine++;
-      previousOffset = offset;
-      return value.split('\n').map((part, index) => {
-        let line = part;
-        if (options.resultMarker) {
-          line = line.replace(options.tagRegex, match => {
-            const tag = match.trim() || match;
-            return `<span class="${tagClasses(tag, 'itags-search-renderedTag')}" data-line-number="${sourceLine + index}">${match}</span>`;
-          });
-        }
-        return line.replace(/\[\[([^\]]+)\]\]/g, (_, title) => '<a href="' + escapeHtml(title) + '">' + escapeHtml(title) + '</a>');
-      }).join('\n');
-    });
-    painted.split('\n').forEach((line, index) => {
-      line += markers[i + index];
-      output.push(options.colorTodos ? renderCheckboxes(line).replace(/\n$/, '') : line);
-    });
-    i = end;
+    const ranges = literalRanges.get(i)?.slice() ?? [];
+    const original = context?.inline.get(sourceLines[i]);
+    // normalizeIndentation removes a leading prefix only; align the suffix
+    // with the original physical line so clipped literals stay protected.
+    if (original && original.length >= lines[i].length) {
+      const removed = original.length - lines[i].length;
+      for (const range of original.ranges) {
+        if (range.end > removed) ranges.push({ start: Math.max(0, range.start - removed), end: range.end - removed });
+      }
+    }
+    let line = paintLine(lines[i], ranges, i, options).replace(/^(#{1,6})\s+(.*)$/, '### $2');
+    line += markers[i];
+    if (options.colorTodos) line = renderCheckboxes(line).replace(/\n$/, '');
+    output.push(line);
+    i++;
+
   }
   const html = md.render(output.join('\n'));
   return expanded ? html
