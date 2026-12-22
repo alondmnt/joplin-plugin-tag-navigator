@@ -14,7 +14,7 @@ export const viewList = ['list', 'table', 'kanban'];
 const REGEX = {
   query: REGEX_SEARCH.findQuery,
   reservedMarker: new RegExp([queryStart, queryEnd, resultsStart, resultsEnd].map(escapeRegex).join('|'), 'g'),
-  quotedText: /"([^"]+)"/g,
+  quotedText: /"([^"]*)"/g,
   heading: /^(#{1,6})\s+(.*)$/gm,
 };
 
@@ -383,14 +383,14 @@ function containsFilter(
  * @example
  * parseFilter('"hello world" test') // ['hello world', 'test']
  */
-function parseFilter(filter: string, min_chars: number = 1, escape_regex: boolean = false): string[] {
-  let match: RegExpExecArray;
-  const quotes = [];
-  while ((match = REGEX.quotedText.exec(filter)) !== null) {
-    quotes.push(match[1].toLowerCase());
-    filter = filter.replace(match[0], '');
-  }
-  let words = filter.replace('"', '').toLowerCase()
+export function parseFilter(filter: string, min_chars: number = 1, escape_regex: boolean = false): string[] {
+  // Keep phrase handling in sync with the search panel without changing the input mid-match.
+  const quotes: string[] = [];
+  const remaining = filter.replace(REGEX.quotedText, (_, phrase) => {
+    if (phrase) quotes.push(phrase.toLowerCase());
+    return ' ';
+  });
+  let words = remaining.replace(/"/g, '').toLowerCase()
       .split(' ').filter((word: string) => word.length >= min_chars)
       .concat(quotes);
   if (escape_regex) {
