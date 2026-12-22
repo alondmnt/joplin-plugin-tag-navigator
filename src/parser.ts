@@ -17,7 +17,7 @@ interface MatterRangeOptions {
   force?: boolean;
 }
 
-function getMatterRange(lines: string[], tagSettings: TagSettings, options: MatterRangeOptions = {}): MatterRange | null {
+export function getMatterRange(lines: string[], tagSettings: TagSettings, options: MatterRangeOptions = {}): MatterRange | null {
   if (!options.force && tagSettings.ignoreFrontMatter) {
     return null;
   }

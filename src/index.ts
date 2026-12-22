@@ -7,7 +7,7 @@ import { getNavTagLines, TagCount, TagLine, updateNavPanel, setNavPanelScope } f
 import { DatabaseManager, processAllNotes, processNote } from './db';
 import { createTableEntryNote, displayInAllNotes, displayResultsInNote, removeResults, viewList, TagSeparatorType } from './noteView';
 import { ViewScopeError } from './viewSharing';
-import { runSearch, GroupedResult } from './search';
+import { runPanelSearch, GroupedResult } from './search';
 import { QueryRecord, focusSearchPanel, registerSearchPanel, updatePanelResults, updatePanelSettings, saveQuery, loadQuery, updatePanelQuery, processMessage, updatePanelTagData, updatePanelNoteData } from './searchPanel';
 import { RELEASE_NOTES } from './release';
 import { parseDateTag } from './parser';
@@ -66,7 +66,7 @@ async function refreshSearchPanel(
 ): Promise<void> {
   await updatePanelQuery(searchPanel, params.query, params.filter, params.mode);
   await updatePanelSettings(searchPanel, params);
-  const results = await runSearch(DatabaseManager.getDatabase(), params);
+  const results = await runPanelSearch(DatabaseManager.getDatabase(), params);
   lastSearchResults = results;
   await updatePanelResults(searchPanel, results, params.query, params.options);
 }
@@ -95,7 +95,7 @@ joplin.plugins.register({
       await updatePanelTagData(searchPanel, DatabaseManager.getDatabase());
 
       // Update search results
-      const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
+      const results = await runPanelSearch(DatabaseManager.getDatabase(), searchParams);
       lastSearchResults = results; // Cache the results
       await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
     }, 1000);
@@ -243,7 +243,7 @@ joplin.plugins.register({
       await updatePanelNoteData(searchPanel, DatabaseManager.getDatabase());
 
       try {
-        const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
+        const results = await runPanelSearch(DatabaseManager.getDatabase(), searchParams);
         lastSearchResults = results;
         await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
       } catch (error) {
@@ -326,7 +326,7 @@ joplin.plugins.register({
 
       if (searchParams.query.flatMap(x => x).some(x => x.externalId == 'current')) {
         // Update search results
-        const results = await runSearch(DatabaseManager.getDatabase(), searchParams);
+        const results = await runPanelSearch(DatabaseManager.getDatabase(), searchParams);
         lastSearchResults = results; // Cache the results
         await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
       }

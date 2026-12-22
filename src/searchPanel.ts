@@ -1,57 +1,20 @@
 import joplin from 'api';
-import * as MarkdownIt from 'markdown-it';
-import * as markdownItMark from 'markdown-it-mark';
-import * as markdownItTaskLists from 'markdown-it-task-lists';
-import * as prism from './prism.js';
 import { TagSettings, getTagSettings, queryEnd, queryStart, getResultSettings, getStandardGroupingKeys, DEFAULT_QUERY_MODE } from './settings';
 import {
-  CHECKBOX_STATES, checkboxClasses, checkboxLineRegex, defaultTagCss, escapeHtml, escapeRegex, tagClasses,
+  defaultTagCss, escapeHtml, escapeRegex,
 } from './utils';
-import { GroupedResult, Query, QueryRecord, runSearch, sortResults, resultMarkdownContext } from './search';
-import { codeBlocks, excerptCodeLines, MarkdownContext, mathBlockLines, replaceOutsideLiteralSpans } from './resultMarkdown';
+import { GroupedResult, Query, QueryRecord, runPanelSearch, sortResults } from './search';
+import { renderResultMarkdown } from './resultMarkdown';
+export { renderCheckboxes, formatFrontMatter } from './resultMarkdown';
 import { NoteDatabase, processNote } from './db';
 import { validatePanelMessage, ValidationError, VALIDATION_LIMITS, validateQuery as validatePanelQuery } from './validation';
 import { clearObjectReferences, clearApiResponse, createManagedTimeout } from './memory';
 
-// Cached markdown-it instance
-const md = new MarkdownIt({ 
-  html: true,
-  breaks: true,
-  highlight(code: string, lang?: string): string {
-    // ---- core of the integration ----
-    if (lang && prism.languages[lang]) {
-      const html = prism.highlight(code, prism.languages[lang], lang);
-      return `<pre class="language-${lang}"><code>${html}</code></pre>`;
-    }
-    // fallback – no language or unsupported
-    const escaped = md.utils.escapeHtml(code);
-    return `<pre class="language-text"><code>${escaped}</code></pre>`;
-  },
-}).use(markdownItMark).use(markdownItTaskLists, { enabled: true })
-
 /** Cached regex patterns */
 export const REGEX = {
   findQuery: new RegExp(`[\n]*${queryStart}([\\s\\S]*?)${queryEnd}`),
-  wikiLink: /\[\[([^\]]+)\]\]/g,
-  heading: /^(#{1,6})\s+(.*)$/,
   checkboxPrefix: /^\s*- \[[x\s@\?!~]\]\s*/,
   checkboxState: /^(\s*- \[)[x\s@\?!~](\])/g,
-  contextMarker: /\u200B\u2060/g,
-  coreMarker: /\u200B\u2061/g,
-};
-
-/**
- * The class name the panel has always given each task state, kept alongside the
- * shared ones. The panel's own script reads these to decide what a click means,
- * and users style them from `Search: Panel style`.
- */
-const LEGACY_CHECKBOX_CLASS: Record<string, string> = {
-  'open': 'xitOpen',
-  'ongoing': 'xitOngoing',
-  'in-question': 'xitInQuestion',
-  'blocked': 'xitBlocked',
-  'done': 'xitDone',
-  'obsolete': 'xitObsolete',
 };
 
 // QueryRecord is defined in search.ts and re-exported here for backward compatibility
@@ -297,7 +260,7 @@ async function processValidatedMessage(
     await updatePanelQuery(searchPanel, searchParams.query, searchParams.filter, searchParams.mode);
     await updatePanelSettings(searchPanel, searchParams);
 
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     lastSearchResults = results; // Cache the results
     await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
     await updatePanelNoteState(searchPanel, savedNoteState);
@@ -314,7 +277,7 @@ async function processValidatedMessage(
     }
 
     // Run the search and update results
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     lastSearchResults = results; // Update cached results
     await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
 
@@ -425,7 +388,7 @@ async function processValidatedMessage(
     await setCheckboxState(message, db, tagSettings);
 
     // update the search panel
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     lastSearchResults = results; // Cache the results
     
     // Apply sorting to maintain current sort order
@@ -442,7 +405,7 @@ async function processValidatedMessage(
 
     // update the search panel
     await updatePanelTagData(searchPanel, db);
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     lastSearchResults = results; // Cache the results
     
     // Apply sorting to maintain current sort order
@@ -462,7 +425,7 @@ async function processValidatedMessage(
 
     // update the search panel
     await updatePanelTagData(searchPanel, db);
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     lastSearchResults = results; // Cache the results
     
     // Apply sorting to maintain current sort order
@@ -477,7 +440,7 @@ async function processValidatedMessage(
     await addTagToText(message, db, tagSettings);
 
     // update the search panel
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     lastSearchResults = results; // Cache the results
     
     // Apply sorting to maintain current sort order
@@ -521,7 +484,7 @@ async function processValidatedMessage(
 
           // Re-run search with new grouping
           if (lastSearchResults && lastSearchResults.length > 0 && searchParams.query && searchParams.query.length > 0) {
-            const results = await runSearch(db, searchParams);
+            const results = await runPanelSearch(db, searchParams);
             lastSearchResults = results; // Update cached results
             await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
           }
@@ -602,7 +565,7 @@ async function processValidatedMessage(
           await updatePanelSettings(searchPanel, searchParams);
 
           // Run search with the loaded query
-          const results = await runSearch(db, searchParams);
+          const results = await runPanelSearch(db, searchParams);
           lastSearchResults = results;
           await updatePanelResults(searchPanel, results, searchParams.query, searchParams.options);
         }
@@ -823,37 +786,6 @@ export async function updatePanelNoteState(panel: string, savedNoteState: { [key
 }
 
 /**
- * Each task state's pattern and the markup it becomes, built once.
- *
- * The square carries the shared classes, so one CSS rule reaches the panel and
- * the editor at once, and the state's long-standing class, which the panel's
- * own script reads on a click. The text after the marker keeps its own class,
- * since the panel dims and strikes through a whole line where the editor only
- * colours the marker.
- */
-const CHECKBOX_MARKUP = CHECKBOX_STATES.map(state => {
-  const legacy = LEGACY_CHECKBOX_CLASS[state.key];
-  return {
-    regex: checkboxLineRegex(state),
-    replacement: `$1- <span class="${checkboxClasses(state, 'itags-search-checkbox')} ${legacy}" ` +
-      `data-checked="${state.key === 'done'}"></span>` +
-      `<span class="itags-search-${legacy}">$2</span>\n`,
-  };
-});
-
-/**
- * Rewrites every task line into the panel's checkbox markup.
- *
- * @param text The result text, before Markdown rendering
- */
-export function renderCheckboxes(text: string): string {
-  for (const { regex, replacement } of CHECKBOX_MARKUP) {
-    text = text.replace(regex, replacement);
-  }
-  return text;
-}
-
-/**
  * Renders markdown content to HTML with special handling for tags and checkboxes
  * @param groupedResults - Search results grouped by note
  * @param tagRegex - Regular expression for matching tags
@@ -863,99 +795,18 @@ export function renderCheckboxes(text: string): string {
  * @returns Processed results with HTML content
  */
 export function renderHTML(groupedResults: GroupedResult[], tagRegex: RegExp, resultMarker: boolean, colorTodos: boolean, contextExpansionStep: number = 0): GroupedResult[] {
-  const processSection = (section: string, sourceLines: number[], context?: MarkdownContext): string => {
-    const lines = formatFrontMatter(section).split('\n');
-    const clean = lines.map(line => line.replace(/\u200B[\u2060\u2061]/g, ''));
-    const literalLines = excerptCodeLines(sourceLines, context);
-    const code = new Set<number>(literalLines.keys());
-    // Protect blocks recognised in the excerpt too, including fences with
-    // arbitrary delimiters. Expansion markers must not affect recognition.
-    for (const block of codeBlocks(clean.map((line, i) => literalLines.has(i) ? '' : line).join('\n'))) {
-      for (let i = block.map[0]; i < block.map[1]; i++) code.add(i);
-      if (block.type === 'fence') {
-        lines[block.map[0]] = clean[block.map[0]];
-        const last = block.map[1] - 1;
-        if (/^\s*(?:```+|~~~+)\s*$/.test(clean[last])) lines[last] = clean[last];
-      }
-    }
-    const math = mathBlockLines(clean, code);
-    const output: string[] = [];
-    let literal: string[] = [];
-    const flushCode = () => {
-      if (!literal.length) return;
-      // Source indentation may have disappeared or the excerpt may begin
-      // halfway through a block. Render those lines as literal code instead
-      // of guessing their syntax from the normalized indentation.
-      output.push('', '<pre><code>' + literal.join('\n') + '</code></pre>', '');
-      literal = [];
-    };
-    for (let i = 0; i < lines.length; i++) {
-      const originalCode = literalLines.get(i);
-      if (originalCode !== undefined) {
-        const marker = lines[i].match(/\u200B[\u2060\u2061]$/)?.[0] ?? '';
-        literal.push(escapeHtml(originalCode) + marker);
-        continue;
-      }
-      flushCode();
-      if (code.has(i) || math.has(i) || context?.math.has(sourceLines[i])) {
-        output.push(lines[i]);
-        continue;
-      }
-      let line = lines[i].replace(REGEX.heading, '### $2');
-      if (resultMarker) {
-        line = replaceOutsideLiteralSpans(line, value => value.replace(tagRegex, match => {
-          const normalizedMatch = match.trim();
-          return `<span class="${tagClasses(normalizedMatch || match, 'itags-search-renderedTag')}" data-line-number="${i}">${match}</span>`;
-        }));
-      }
-      line = line.replace(REGEX.wikiLink, (_, title) => '<a href="' + escapeHtml(title) + '">' + escapeHtml(title) + '</a>');
-      if (colorTodos) line = renderCheckboxes(line).replace(/\n$/, '');
-      output.push(line);
-    }
-    flushCode();
-    let html = md.render(output.join('\n'));
-    html = html.replace(REGEX.contextMarker, '<span class="itags-context-marker"></span>');
-    html = html.replace(REGEX.coreMarker, '<span class="itags-core-marker"></span>');
-    return html;
-  };
-
+  const options = { tagRegex, resultMarker, colorTodos };
   for (const group of groupedResults) {
-    const context = resultMarkdownContext.get(group);
-    group.html = group.text.map((section, i) => processSection(section, group.lineNumbers[i], context));
+    group.html = group.text.map((section, i) =>
+      renderResultMarkdown(group, section, group.lineNumbers[i], options));
     if (contextExpansionStep > 0 && group.textExpanded) {
       group.htmlExpanded = group.textExpanded.map((levels, i) =>
-        levels.map((section, level) => processSection(section, group.lineNumbersExpanded?.[i]?.[level] ?? [], context))
+        levels.map((section, level) => renderResultMarkdown(
+          group, section, group.lineNumbersExpanded?.[i]?.[level] ?? [], options, true))
       );
     }
   }
   return groupedResults;
-}
-
-/**
- * Formats YAML frontmatter by converting delimiters to code blocks
- * @param text - Text containing frontmatter
- * @returns Text with formatted frontmatter
- */
-export function formatFrontMatter(text: string): string {
-  // Replace YAML frontmatter delimiters (--- or ...) with code block backticks
-  const lines = text.split('\n');
-  
-  // Find frontmatter boundaries
-  const firstLine = lines[0].trim();
-  if (firstLine === '---' || firstLine === '...') {
-    lines[0] = '```yaml';
-    
-    // Find the closing delimiter
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (line === '---' || line === '...') {
-        lines[i] = '```';
-        break;
-      }
-    }
-  }
-
-  return lines.join('\n');
 }
 
 /// Note editing functions ///
@@ -1049,7 +900,7 @@ async function replaceTagAll(
     // update the search panel
     await updatePanelQuery(searchPanel, searchParams.query, searchParams.filter, searchParams.mode);
     await updatePanelTagData(searchPanel, db);
-    const results = await runSearch(db, searchParams);
+    const results = await runPanelSearch(db, searchParams);
     
     // Apply sorting to maintain current sort order
     const resultSettings = await getResultSettings();
@@ -1093,7 +944,7 @@ async function removeTagAll(
   
   // update the search panel
   await updatePanelTagData(searchPanel, db);
-  const results = await runSearch(db, searchParams);
+  const results = await runPanelSearch(db, searchParams);
   
   // Apply sorting to maintain current sort order
   const resultSettings = await getResultSettings();

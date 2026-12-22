@@ -1,7 +1,7 @@
 import api from './__mocks__/api';
 import { NoteDatabase, processNote } from '../src/db';
 import { getTagSettings, invalidateSettingsCache } from '../src/settings';
-import { GroupedResult, runSearch } from '../src/search';
+import { GroupedResult, runPanelSearch, runSearch } from '../src/search';
 import { renderHTML } from '../src/searchPanel';
 import { defTagRegex } from '../src/utils';
 import { JSDOM } from 'jsdom';
@@ -21,7 +21,7 @@ test.each(['heading', 'none'])('expanded indented code retains its source syntax
   api.data.get.mockImplementation(async path => path[0] === 'notes' ? {...note} : {title:'Folder'});
   const db = new NoteDatabase();
   await processNote(db, note, await getTagSettings());
-  const results = await runSearch(db,{query:[[{tag:'#realtag',negated:false}]],filter:'',displayInNote:'false',options:{resultGrouping:grouping}});
+  const results = await runPanelSearch(db,{query:[[{tag:'#realtag',negated:false}]],filter:'',displayInNote:'false',options:{resultGrouping:grouping}});
   renderHTML(results, defTagRegex, true, true, 2);
   for (let level = 0; level < 3; level++) {
     const result = results.find(r => r.lineNumbers[0].includes(5));
@@ -70,10 +70,10 @@ test.each([
   ['```sh\n#code\n#more\n```\n#real', [2, 3, 4], '#more'],
   ['    #code\n    <img src="x">\n\n#real', [1, 2, 3], '<img src="x">'],
 ])('clipped source code stays escaped and cannot consume following prose', (body, indices, codeText) => {
-  const { markdownContext } = require('../src/resultMarkdown');
-  const { resultMarkdownContext, normalizeIndentation } = require('../src/search');
+  const { rememberMarkdownContext } = require('../src/resultMarkdown');
+  const { normalizeIndentation } = require('../src/search');
   const result = { text: [normalizeIndentation(body.split('\n'), indices)], lineNumbers: [indices] } as GroupedResult;
-  resultMarkdownContext.set(result, markdownContext(body));
+  rememberMarkdownContext(result, body, {});
   const dom = JSDOM.fragment(renderHTML([result], defTagRegex, true, true)[0].html[0]);
   expect(dom.querySelector('pre code').textContent).toContain(codeText);
   expect(dom.querySelector('img')).toBeNull();
@@ -82,14 +82,77 @@ test.each([
 });
 
 test('a clipped source math block does not style its contents', () => {
-  const { markdownContext } = require('../src/resultMarkdown');
-  const { resultMarkdownContext } = require('../src/search');
+  const { rememberMarkdownContext } = require('../src/resultMarkdown');
   const body = '$$\nx + #formula\n$$\n#real';
   const result = { text: ['x + #formula\n$$\n#real'], lineNumbers: [[1, 2, 3]] } as GroupedResult;
-  resultMarkdownContext.set(result, markdownContext(body));
+  rememberMarkdownContext(result, body, {});
   expect(tags(JSDOM.fragment(renderHTML([result], defTagRegex, true, true)[0].html[0]))).toEqual(['#real']);
 });
 
 test('backslashes inside inline code do not escape its closing backtick', () => {
   expect(tags(render('code `#inside \\` #outside'))).toEqual(['#outside']);
+});
+
+async function searchBody(body: string, query: string, panel = true) {
+  invalidateSettingsCache();
+  const note = {id:'n', title:'Example', parent_id:'folder', body, markup_language:1, is_conflict:0, updated_time:1};
+  api.settings.values.mockResolvedValue({'itags.todayTag':'#today','itags.monthTag':'#month','itags.weekTag':'#week','itags.contextExpansionStep':2,'itags.ignoreCodeBlocks':true,'itags.ignoreFrontMatter':false});
+  api.workspace.selectedNote.mockResolvedValue(note);
+  api.data.get.mockImplementation(async path => path[0] === 'notes' ? {...note} : {title:'Folder'});
+  const db = new NoteDatabase();
+  await processNote(db, note, await getTagSettings());
+  const params = {query:[[{tag:query,negated:false}]],filter:'',displayInNote:'false' as const,options:{resultGrouping:'consecutive'}};
+  return panel ? runPanelSearch(db,params) : runSearch(db,params);
+}
+
+test.each([
+  '```sh\r\n#code\r\n```\r\n\r\n#outside',
+  '> ```sh\n> #code\n> ```\n> #outside',
+  '- item\n\n  ```sh\n  #code\n  ```\n\n#outside',
+])('source and expanded fences do not consume the following tag: %s', async body => {
+  const results = await searchBody(body, '#outside');
+  renderHTML(results,defTagRegex,true,true,2);
+  expect(results).toHaveLength(1);
+  const result = results[0];
+  expect(tags(JSDOM.fragment(result.html[0]))).toContain('#outside');
+  const outsideLine = body.split('\n').findIndex(line => line.includes('#outside'));
+  for (let level=0; level<3; level++) {
+    const dom = JSDOM.fragment(result.htmlExpanded[0][level]);
+    expect(tags(dom)).toEqual(['#outside']);
+    expect(dom.querySelector('pre code')?.textContent ?? '').not.toContain('<span');
+    const span = dom.querySelector('.itags-search-renderedTag');
+    expect(result.lineNumbersExpanded[0][level][Number(span.getAttribute('data-line-number'))]).toBe(outsideLine);
+  }
+});
+
+test('frontmatter search keeps an indented YAML list inside its original code block', async () => {
+  const results = await searchBody('---\ntags:\n\n    - example\n---\n#outside', '#frontmatter');
+  renderHTML(results,defTagRegex,true,true,2);
+  expect(results).toHaveLength(1);
+  const dom = JSDOM.fragment(results[0].html[0]);
+  const code = dom.querySelector('pre code');
+  expect(code.textContent).toContain('    - example');
+  expect(code.textContent).not.toContain('<pre>');
+});
+
+test.each([
+  'outside `code\n#inside` #outside',
+  'outside $x + #inside\ny$ #outside',
+])('multiline inline literal protects content and preserves tag position: %s', text => {
+  const dom = render(text);
+  expect(tags(dom)).toEqual(['#outside']);
+  expect(dom.querySelector('.itags-search-renderedTag').getAttribute('data-line-number')).toBe('1');
+  expect(dom.querySelector('code')?.textContent ?? '').not.toContain('<span');
+});
+
+test('ordinary search avoids panel-specific source Markdown classification', async () => {
+  const markdown = require('../src/resultMarkdown');
+  const spy = jest.spyOn(markdown, 'rememberMarkdownContext');
+  try {
+    const body = '    #code\n\n#outside';
+    expect(await searchBody(body, '#outside', false)).toHaveLength(1);
+    expect(spy).not.toHaveBeenCalled();
+    expect(await searchBody(body, '#outside', true)).toHaveLength(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally { spy.mockRestore(); }
 });

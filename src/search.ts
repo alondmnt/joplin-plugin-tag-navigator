@@ -3,7 +3,7 @@ import joplin from 'api';
 import { getResultSettings, getTagSettings, TagSettings } from './settings';
 import { NoteDatabase, ResultSet, intersectSets, unionSets } from './db';
 import { parseDateTag } from './parser';
-import { markdownContext, MarkdownContext } from './resultMarkdown';
+import { rememberMarkdownContext, inheritMarkdownContext } from './resultMarkdown';
 import { compareTagValues, sortTags, processBatch } from './utils';
 import { clearObjectReferences, clearApiResponse } from './memory';
 
@@ -74,9 +74,6 @@ export interface GroupedResult extends SortableItem {
 
 /** Cached regex patterns */
 // Keep the identity of the index entry used for a shared result, without serializing it.
-// Keep original literal content out of the serialized result and independent of section sorting.
-export const resultMarkdownContext = new WeakMap<GroupedResult, MarkdownContext>();
-
 const resultIndexes = new WeakMap<GroupedResult, NoteDatabase['notes'][string]>();
 
 export function assertResultIndex(result: GroupedResult, db: NoteDatabase): void {
@@ -102,7 +99,8 @@ export const REGEX = {
 export async function runSearch(
   db: NoteDatabase,
   params: QueryRecord,
-  sourceShare = ''
+  sourceShare = '',
+  includeMarkdownContext = false
 ): Promise<GroupedResult[]> {
   const query = params.query;
   let currentNote = (await joplin.workspace.selectedNote()) || {};
@@ -118,7 +116,8 @@ export async function runSearch(
     groupingMode,
     settings,
     resultSettings.contextExpansionStep,
-    sourceShare
+    sourceShare,
+    includeMarkdownContext
   );
 
   // Sort results using options with fallbacks to global settings
@@ -282,6 +281,12 @@ function intersectResults(
   return result;
 }
 
+// Only panel rendering needs source Markdown context. Generated note views
+// continue to use the ordinary search path without extra parsing.
+export function runPanelSearch(db: NoteDatabase, params: QueryRecord): Promise<GroupedResult[]> {
+  return runSearch(db, params, '', true);
+}
+
 /**
  * Computes union of two result sets
  * @param noteDictA First result set
@@ -317,7 +322,8 @@ async function processQueryResults(
   groupingMode: string,
   tagSettings: TagSettings,
   contextExpansionStep: number = 0,
-  sourceShare = ''
+  sourceShare = '',
+  includeMarkdownContext = false
 ): Promise<GroupedResult[]> {
   const groupedResults: GroupedResult[] = [];
   if (!queryResults) return groupedResults;
@@ -385,7 +391,7 @@ async function processQueryResults(
   // Delegate 'none' to 'item' grouping; we flatten after
   const effectiveMode = groupingMode === 'none' ? 'item' : groupingMode;
   await processBatch(pendingResults, tagSettings.readBatchSize, async (colorResult) => {
-    const populated = await getTextAndTitleByGroup(colorResult, tagSettings.fullNotebookPath, effectiveMode, db, tagSettings, contextExpansionStep, sourceShare);
+    const populated = await getTextAndTitleByGroup(colorResult, tagSettings.fullNotebookPath, effectiveMode, db, tagSettings, contextExpansionStep, sourceShare, includeMarkdownContext);
     if (populated) groupedResults.push(populated);
   });
 
@@ -418,8 +424,7 @@ async function processQueryResults(
         };
         const index = resultIndexes.get(result);
         if (index) resultIndexes.set(flattenedResult, index);
-        const markdown = resultMarkdownContext.get(result);
-        if (markdown) resultMarkdownContext.set(flattenedResult, markdown);
+        inheritMarkdownContext(flattenedResult, result);
         flattened.push(flattenedResult);
       }
       // Clear original multi-section container arrays after extraction
@@ -448,7 +453,8 @@ async function getTextAndTitleByGroup(
   db: NoteDatabase,
   tagSettings: TagSettings,
   contextExpansionStep: number = 0,
-  sourceShare = ''
+  sourceShare = '',
+  includeMarkdownContext = false
 ): Promise<GroupedResult | null> {
   let note = await joplin.data.get(['notes', result.externalId],
     { fields: ['title', 'body', 'updated_time', 'created_time', 'user_updated_time', 'user_created_time', 'parent_id', ...(sourceShare ? ['share_id'] : [])] });
@@ -478,8 +484,7 @@ async function getTextAndTitleByGroup(
   }
   clearObjectReferences(folder); // Clear final folder reference
   const lines: string[] = note.body.split('\n');
-  const markdown = markdownContext(note.body);
-  if (markdown.code.size || markdown.math.size) resultMarkdownContext.set(result, markdown);
+  if (includeMarkdownContext) rememberMarkdownContext(result, note.body, tagSettings);
   const [groupedLines, groupTitleLine] = await groupLines(lines, result, groupingMode);
 
   // Helper to get heading line for a group (returns null if none)
