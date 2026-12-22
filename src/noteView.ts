@@ -591,7 +591,7 @@ async function processResultForTable(
  * @param viewSettings Configuration for view settings
  * @returns Tuple of [table string, column names]
  */
-async function buildTable(
+export async function buildTable(
   tableResults: TableResult[], 
   columnCount: { [key: string]: number }, 
   savedQuery: QueryRecord, 
@@ -608,7 +608,10 @@ async function buildTable(
     if (sepIndex >= 0) {
       const internal = entry.slice(0, sepIndex).trim().replace(RegExp(tagSettings.spaceReplace, 'g'), ' ');
       const display = entry.slice(sepIndex + 1).trim();
-      if (internal && display) { renameMap.set(internal, display.replace(/\|/g, '\\|')); }
+      if (internal && display) {
+        // Escape literal backslashes before adding Markdown escapes for table separators.
+        renameMap.set(internal, display.replace(/\\/g, '\\\\').replace(/\|/g, '\\|'));
+      }
       return internal;
     }
     return entry.trim().replace(RegExp(tagSettings.spaceReplace, 'g'), ' ');
