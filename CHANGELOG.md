@@ -1,3 +1,21 @@
+# [v2.13.2](https://github.com/alondmnt/joplin-plugin-tag-navigator/releases/tag/v2.13.2)
+*Released on 2026-12-23*
+
+- fixed: generated views in shared notebooks revalidate the source scope and index before updating (#65)
+- improved: search result sanitisation and checkbox and tag interactions with expanded context (#66, #70, #72)
+    - empty tasks can be toggled with or without checkbox colouring
+    - ambiguous checkbox mappings do not edit the source note
+- improved: saved query validation and protection against expensive regex filters (#67)
+- improved: indexing, grouping and large result sets by avoiding repeated scans and large argument lists (#68, #70)
+- fixed: quoted search phrases, escaped table headings and link handling (#69)
+- fixed: code blocks, inline code, math and YAML frontmatter retain their original syntax in search excerpts (#52, #44, #71)
+    - tags inside code or math are not styled as interactive tags
+- fixed: only the note title, not content headings, receives the title hover style (#56, #71)
+
+**Full Changelog**: https://github.com/alondmnt/joplin-plugin-tag-navigator/compare/v2.13.1...v2.13.2
+
+---
+
 # [v2.13.1](https://github.com/alondmnt/joplin-plugin-tag-navigator/releases/tag/v2.13.1)
 *Released on 2026-12-13*
 
