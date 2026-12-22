@@ -12,6 +12,7 @@
  * Whatever the trim removes still has to be rendered, because the cursor
  * advances past the whole match - hence the "loses no text" cases.
  */
+const { JSDOM } = require('jsdom');
 import * as MarkdownIt from 'markdown-it';
 import tagPlugin from '../src/tagMarkdownItPlugin';
 import { defTagRegex } from '../src/utils';
@@ -39,14 +40,21 @@ function tags(html: string): [string, string][] {
     .map(m => [m[1], m[2]] as [string, string]);
 }
 
-/**
- * Visible text with all markup removed, to check nothing was dropped.
- * Drops the injected style element first: its CSS is not markup, so tag
- * stripping alone would leave the stylesheet in the "text".
- */
+/** Extract preview text without injected styles or scripts. */
 function textOf(html: string): string {
-  return html.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<[^>]*>/g, '');
+  const fragment = JSDOM.fragment(html);
+  fragment.querySelectorAll('style, script').forEach(element => element.remove());
+  return fragment.textContent ?? '';
 }
+
+test('preview text preserves nested content and decodes entities', () => {
+  expect(textOf('before <span><b>#tag</b> &amp; &lt;text&gt;</span> after'))
+    .toBe('before #tag & <text> after');
+});
+
+test('preview text excludes styles and scripts', () => {
+  expect(textOf('a<style media="all">css</style>b<script>code</script>c')).toBe('abc');
+});
 
 describe('prefix splitting', () => {
   it.each([
